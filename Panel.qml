@@ -2353,6 +2353,7 @@ Panel {
     }
     if (count > 0) {
       root.pendingLogoKeys = pending
+      logoCacheProc.handled = false
       logoCacheProc.command = cmd
       logoCacheProc.running = true
     }
@@ -2626,6 +2627,8 @@ Panel {
   NetworkProcess {
     id: logoCacheProc
     maxOutputBytes: 64 * 1024
+    // At most eight waves of eight concurrent requests, each capped at 15 s.
+    timeoutMs: 125000
     onOutput: function(payload) {
       try {
         var result = JSON.parse(String(payload || "{}"))

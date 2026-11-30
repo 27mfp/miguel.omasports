@@ -35,12 +35,19 @@ ShellRoot {
       } else root.fail("unexpected duplicate output")
     }
     onFailed: {
+      if (root.stage === 3 && !handled) {
+        console.log("RUNTIME_PASS: output, restart, empty-output failure, watchdog failure")
+        Qt.quit()
+        return
+      }
       if (root.stage !== 2 || handled) { root.fail("unexpected failed signal"); return }
       root.stage = 3
       Qt.callLater(function() {
         if (!worker.handled) { root.fail("failure did not set handled"); return }
-        console.log("RUNTIME_PASS: output, deferred restart, empty-output failure")
-        Qt.quit()
+        worker.timeoutMs = 150
+        worker.handled = false
+        worker.command = ["/usr/bin/sleep", "10"]
+        worker.running = true
       })
     }
   }

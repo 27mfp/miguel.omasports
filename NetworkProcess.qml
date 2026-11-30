@@ -14,11 +14,22 @@ SecureProcess {
   property string pendingOutput: ""
   property bool outputReady: false
   property int maxOutputBytes: 4 * 1024 * 1024
+  property int timeoutMs: 20000
   property int outputBytes: 0
-  property bool outputOverflow: false
+  property bool discardOutput: false
 
   signal output(string text)
   signal failed()
+
+  property Timer watchdog: Timer {
+    interval: root.timeoutMs
+    repeat: false
+    onTriggered: {
+      if (!root.running) return
+      root.discardOutput = true
+      root.hardStop()
+    }
+  }
 
   property Timer completionTimer: Timer {
     // Leave a short grace window for the stdout parser to publish its final
@@ -51,13 +62,13 @@ SecureProcess {
     // avoids an unbounded whole-response buffer.
     splitMarker: ""
     onRead: function(data) {
-      if (root.handled || root.outputOverflow) return
+      if (root.handled || root.discardOutput) return
       var chunk = String(data || "")
       // UTF-16 length is a conservative upper bound for the UTF-8 payloads the
       // providers return; the producer enforces the exact byte ceiling too.
       var nextBytes = root.outputBytes + chunk.length * 2
       if (nextBytes > root.maxOutputBytes * 2) {
-        root.outputOverflow = true
+        root.discardOutput = true
         root.pendingOutput = ""
         root.outputReady = false
         root.hardStop()
@@ -75,14 +86,16 @@ SecureProcess {
       root.pendingOutput = ""
       root.outputReady = false
       root.outputBytes = 0
-      root.outputOverflow = false
+      root.discardOutput = false
       root.started = true
       root.processGeneration++
+      root.watchdog.restart()
       return
     }
+    root.watchdog.stop()
     if (!root.started) return
     root.started = false
-    if (root.outputOverflow) {
+    if (root.discardOutput) {
       root.pendingOutput = ""
       root.outputReady = false
     }
