@@ -20,18 +20,26 @@ function extractPageProps(html) {
       if (direct && typeof direct === "object") return direct
     } catch (e) {}
   }
-  var marker = '<script id="__NEXT_DATA__" type="application/json">'
-  var start = html.indexOf(marker)
-  if (start === -1) return {}
-  start += marker.length
-  var end = html.indexOf("</script>", start)
-  if (end === -1) return {}
-  try {
-    var parsed = JSON.parse(html.substring(start, end))
-    return (parsed && parsed.props && parsed.props.pageProps) || {}
-  } catch (e) {
-    return {}
+  var scripts = /<script\b((?:"[^"]*"|'[^']*'|[^"'>])*)>([\s\S]*?)<\/script\s*>/gi
+  var script
+  while ((script = scripts.exec(html)) !== null) {
+    var attributes = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g
+    var id = "", type = "", attribute
+    while ((attribute = attributes.exec(script[1])) !== null) {
+      var name = attribute[1].toLowerCase()
+      var value = attribute[2] || attribute[3] || attribute[4] || ""
+      if (name === "id") id = value
+      if (name === "type") type = value.toLowerCase()
+    }
+    if (id !== "__NEXT_DATA__" || type !== "application/json") continue
+    try {
+      var parsed = JSON.parse(script[2])
+      return (parsed && parsed.props && parsed.props.pageProps) || {}
+    } catch (e) {
+      return {}
+    }
   }
+  return {}
 }
 
 function parseScore(status) {

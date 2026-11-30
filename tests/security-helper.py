@@ -7,10 +7,12 @@ import importlib.util
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import zlib
 from typing import Any, cast
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("omasports_secure_io", ROOT / "secure_io.py")
@@ -104,6 +106,17 @@ with tempfile.TemporaryDirectory(prefix="omasports-png-") as tmp:
 
 # Batch provider fetches share the same allowlist and byte ceilings, and only
 # return stable error categories (never URLs or exception text).
+with patch.object(secure_io.subprocess, "run") as worker:
+    worker.side_effect = subprocess.TimeoutExpired("fetch", 5)
+    try:
+        secure_io.fetch_bytes(
+            "https://www.fotmob.com/leagues/47", allowed_hosts=secure_io.DATA_HOSTS, max_bytes=1024, timeout=5
+        )
+    except TimeoutError:
+        assert worker.call_args.kwargs["timeout"] == 5
+    else:
+        raise AssertionError("an expired fetch did not report a timeout")
+
 valid = json.dumps([
     {"url": "https://www.fotmob.com/leagues/47", "maxBytes": 1024, "timeout": 5, "userAgent": "test"},
     {"url": "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard", "maxBytes": 2048},

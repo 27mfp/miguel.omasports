@@ -6,6 +6,12 @@ import { Model, test } from "./harness.mjs"
 
 // ---------------------------------------------------------------- FotMob
 console.log("FotMob parsers")
+test("parseLeaguePage reads Next.js data with additional script attributes", () => {
+  const data = JSON.stringify({ props: { pageProps: { details: { id: 61, name: "Liga Portugal" } } } })
+  const html = `<script data-id="__NEXT_DATA__" type="application/json">{}</script>
+    <script type='application/json' id = '__NEXT_DATA__' crossorigin="anonymous">${data}</script>`
+  assert.equal(Model.parseLeaguePage(html, "61")?.league.name, "Liga Portugal")
+})
 test("parseScore reads scoreStr", () => {
   assert.deepEqual(Model.parseScore({ scoreStr: "2-1" }), { home: 2, away: 1, text: "2–1" })
   assert.deepEqual(Model.parseScore({ aggregateStr: "3-3" }), { home: 0, away: 0, text: "3-3" })

@@ -14,11 +14,13 @@ import concurrent.futures
 import contextlib
 import hashlib
 import json
+import math
 import os
 import pwd
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -285,6 +287,43 @@ def fetch_bytes(
     user_agent: str = "",
     no_cache: bool = False,
 ) -> bytes:
+    if not math.isfinite(timeout) or not 0 < timeout <= 30:
+        raise SecurityError("invalid request timeout")
+    validate_https_url(url, allowed_hosts)
+    if allowed_hosts == DATA_HOSTS:
+        worker = "data"
+    elif allowed_hosts == CREST_HOSTS:
+        worker = "crest"
+    else:
+        raise SecurityError("invalid fetch host allowlist")
+    # The worker inherits the helper's process group. A subprocess timeout
+    # covers DNS, TLS, redirects and the complete read even if urllib blocks
+    # in a system call. It also lets a timed-out job free its batch slot.
+    command = [
+        sys.executable, os.path.realpath(__file__), "fetch",
+        f"--worker={worker}", f"--url={url}", f"--max-bytes={max_bytes}",
+        f"--timeout={timeout}", f"--user-agent={user_agent}",
+    ]
+    if no_cache:
+        command.append("--no-cache")
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("network request exceeded its deadline") from None
+    except subprocess.CalledProcessError:
+        raise SecurityError("network request failed") from None
+    return result.stdout
+
+
+def _read_response(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+    max_bytes: int,
+    timeout: float,
+    user_agent: str,
+    no_cache: bool,
+) -> bytes:
     if max_bytes <= 0 or max_bytes > FETCH_HARD_MAX_BYTES:
         raise SecurityError("invalid response byte limit")
     validate_https_url(url, allowed_hosts)
@@ -319,9 +358,10 @@ def fetch_bytes(
 
 
 def fetch_command(args: argparse.Namespace) -> int:
-    raw = fetch_bytes(
+    reader = _read_response if args.worker else fetch_bytes
+    raw = reader(
         args.url,
-        allowed_hosts=DATA_HOSTS,
+        allowed_hosts=CREST_HOSTS if args.worker == "crest" else DATA_HOSTS,
         max_bytes=args.max_bytes,
         timeout=args.timeout,
         user_agent=args.user_agent or "",
@@ -621,6 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--timeout", type=float, default=12.0)
     fetch.add_argument("--user-agent", default="")
     fetch.add_argument("--no-cache", action="store_true")
+    fetch.add_argument("--worker", choices=("data", "crest"), help=argparse.SUPPRESS)
 
     batch = sub.add_parser("fetch-batch", add_help=False)
     batch.add_argument("--requests", required=True)
@@ -645,8 +686,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    become_process_group_leader()
     args = build_parser().parse_args(argv)
+    if args.command == "fetch" and args.worker:
+        return fetch_command(args)
+    become_process_group_leader()
     if args.command == "fetch":
         return fetch_command(args)
     if args.command == "fetch-batch":
