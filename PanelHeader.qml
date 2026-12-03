@@ -76,7 +76,7 @@ Item {
           id: sportPicker
           visible: !controller.showingSettings
           anchors.verticalCenter: parent.verticalCenter
-          width: Style.space(150)
+          width: Math.min(Style.space(150), Math.max(Style.space(104), root.width * 0.28))
           label: ""
           showLabel: false
           selectedValue: controller.activeSport
@@ -86,6 +86,29 @@ Item {
           foreground: root.fgColor
           background: Commons.Color.popups.background
           onChanged: function(value) { controller.switchSport(String(value)) }
+        }
+
+        Button {
+          id: hudButton
+          visible: !controller.showingSettings && controller.favoriteTeamLive === true
+          anchors.verticalCenter: parent.verticalCenter
+          implicitWidth: refreshButton.implicitWidth
+          implicitHeight: refreshButton.implicitHeight
+          selected: controller.hudVisible === true
+          focusable: visible
+          tooltipText: (controller.hudVisible ? "Hide Matchday HUD" : "Pin Matchday HUD") + " (H)"
+          Accessible.role: Accessible.Button
+          Accessible.name: hudButton.tooltipText
+          accent: Commons.Color.accent
+          foreground: root.fgColor
+          onClicked: controller.toggleHud()
+
+          ActionIcon {
+            anchors.centerIn: parent
+            name: "hud"
+            color: controller.hudVisible ? Commons.Color.accent : root.fgColor
+            iconSize: Style.font.icon
+          }
         }
 
         Button {

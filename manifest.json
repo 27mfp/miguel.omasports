@@ -6,14 +6,30 @@
   "author": "Miguel",
   "license": "MIT",
   "description": "All-in-one live sports tracker (Football, NBA, F1, NFL, MLB, NHL) on your Omarchy bar.",
-  "kinds": ["bar-widget"],
+  "kinds": ["service", "bar-widget", "overlay"],
   "entryPoints": {
-    "barWidget": "BarWidget.qml"
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml",
+    "overlay": "Overlay.qml"
   },
   "barWidget": {
     "displayName": "OmaSports",
     "description": "Track live scores, team fixtures, and league standings across Football, NBA, F1, NFL, MLB, and NHL.",
     "category": "Sports",
+    "aliases": [
+      "sports",
+      "football",
+      "soccer",
+      "nba",
+      "basketball",
+      "f1",
+      "formula 1",
+      "nfl",
+      "mlb",
+      "nhl",
+      "scores",
+      "live"
+    ],
     "allowMultiple": false,
     "defaultSection": "center",
     "schema": [
@@ -38,6 +54,21 @@
         "description": "Where to render the sports panel relative to the bar icon. 'auto' centers if the icon is in the middle of the bar, or aligns below the icon if placed on the sides.",
         "options": ["auto", "icon", "center"],
         "defaultValue": "auto"
+      },
+      {
+        "key": "autoShowHudOnLive",
+        "type": "boolean",
+        "label": "Auto-show Matchday HUD",
+        "description": "Automatically show the floating Matchday HUD when a followed team is playing live.",
+        "defaultValue": false
+      },
+      {
+        "key": "hudPosition",
+        "type": "enum",
+        "label": "Matchday HUD position",
+        "description": "Corner or edge where the optional Matchday HUD floats on screen.",
+        "options": ["top-right", "bottom-right", "top-center"],
+        "defaultValue": "top-right"
       }
     ]
   }

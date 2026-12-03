@@ -31,11 +31,11 @@ It supports football, basketball, Formula 1, American football, baseball, and ic
 - **Standings** — View football tables, NBA/NHL conferences, NFL conferences and MLB leagues (ordered by playoff seed), and F1 driver or constructor championships.
 - **Follow teams and drivers** — Combine multiple favorites into one schedule and spotlight the next important game.
 - **Anti-spoiler mode** — Hide live and finished scores until you choose to reveal them.
-- **Bar ticker** — Show a followed team’s live score beside the active sport icon.
-- **Desktop notifications** — Receive kickoff, goal, half-time, and full-time alerts through `notify-send`.
+- **Bar ticker & Matchday HUD** — Show a followed team’s live score beside the bar icon, or pin an optional non-focus-stealing Matchday HUD overlay (`H`) with configurable screen position and auto-show on live games.
+- **Desktop notifications** — Receive kickoff (15m), goal, half-time, and full-time alerts through `notify-send`.
 - **Match detail cards** — See broadcast information, venues, leaders, form, events, possession, and period scores when the provider supplies them.
-- **Keyboard and IPC control** — Navigate without a mouse or script the panel with `omarchy-shell`.
-- **Resilient caching** — Team crests use a local cache with remote and monogram fallbacks.
+- **Keyboard and IPC control** — Filter fixtures with `/`, jump between tabs (`1`–`3`), toggle spoiler/HUD (`S`/`H`), or script the panel with `omarchy-shell`.
+- **Resilient crests & offline SVG flags** — Team crests use a validated local cache with 3-letter broadcast monogram fallbacks, and country flags render from bundled offline MIT-licensed SVGs (`assets/flags/`).
 
 ### New in 1.5.1
 
@@ -95,6 +95,8 @@ The plugin also exposes these manifest settings:
 | `showBarTicker` | `true` | Show a followed team’s live score in the bar. |
 | `backgroundUpdates` | `true` | Fetch scores, news and crests while closed; when off, alerts update only while open. |
 | `panelPosition` | `auto` | Choose automatic, icon-anchored, or centered panel placement. |
+| `autoShowHudOnLive` | `false` | Automatically show the floating Matchday HUD when a followed team plays live. |
+| `hudPosition` | `top-right` | Screen anchor for the optional Matchday HUD (`top-right`, `bottom-right`, `top-center`). |
 
 Preferences are stored locally at:
 
@@ -114,8 +116,11 @@ Inside the panel:
 
 | Key | Action |
 | --- | --- |
+| `/` | Filter fixtures by team, league, or round (`Esc` to clear) |
+| `1` / `2` / `3` | Switch to Fixtures, Live, or Standings |
 | `r` | Refresh scores |
 | `s` | Toggle anti-spoiler mode |
+| `h` | Toggle the floating Matchday HUD |
 | `←` / `→` | Move between tabs and controls |
 | `Enter` | Activate the focused control or match |
 
@@ -127,6 +132,7 @@ omarchy-shell miguel.omasports route live
 omarchy-shell miguel.omasports sport f1
 omarchy-shell miguel.omasports refresh
 omarchy-shell miguel.omasports toggleSpoiler
+omarchy-shell miguel.omasports toggleHud
 omarchy-shell miguel.omasports getActiveSport
 ```
 
@@ -153,6 +159,7 @@ node tests/run-all.mjs --quick
 The repository also includes:
 
 ```bash
+npm run test:marketplace                   # local replica of marketplace validation & security baseline
 node tests/ui-session.mjs -- node tests/interaction.mjs # isolated IPC and navigation tests
 node tests/ui-session.mjs                  # isolated visual regression suite
 node tests/offline.mjs                     # frozen provider payload regressions

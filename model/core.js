@@ -804,16 +804,37 @@ function isF1CalendarPayload(value) {
     && json.MRData && json.MRData.RaceTable && Array.isArray(json.MRData.RaceTable.Races))
 }
 
+var CLUB_PREFIXES = {
+  FC: true, SC: true, SL: true, AC: true, AS: true, CF: true, CD: true,
+  UD: true, GD: true, AD: true, RC: true, SD: true, FK: true, SK: true,
+  RB: true, SV: true, Vf: true, KV: true
+}
+var CLUB_SUFFIXES = {
+  CP: true, SC: true, FC: true, CF: true, AC: true, CD: true, EC: true
+}
+
 function monogramText(abbr, teamName) {
   var abbreviation = String(abbr || "").trim()
   if (abbreviation) {
     return abbreviation.substring(0, 3).toUpperCase()
   }
-  var name = String(teamName || "").trim()
-  if (!name) return "?"
-  var parts = name.split(/\s+/)
-  if (parts.length >= 2) {
-    return String(parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase()
+  var raw = String(teamName || "").trim()
+  if (!raw) return "?"
+  var cleaned = raw.normalize
+    ? raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    : raw
+  cleaned = cleaned.replace(/[^A-Za-z0-9\s]/g, " ").trim()
+  if (!cleaned) return raw.slice(0, 3).toUpperCase()
+  var parts = cleaned.split(/\s+/)
+  if (parts.length === 1) {
+    return parts[0].slice(0, 3).toUpperCase()
   }
-  return name.slice(0, 2).toUpperCase()
+  if (parts.length === 2) {
+    var p0 = parts[0].toUpperCase()
+    var p1 = parts[1].toUpperCase()
+    if (p0.length === 2 && CLUB_PREFIXES[p0]) return (p0 + p1.charAt(0)).slice(0, 3)
+    if (p1.length === 2 && CLUB_SUFFIXES[p1]) return (p0.charAt(0) + p1).slice(0, 3)
+    return (p0.charAt(0) + p1.slice(0, 2)).slice(0, 3)
+  }
+  return (parts[0].charAt(0) + parts[1].charAt(0) + parts[2].charAt(0)).toUpperCase()
 }

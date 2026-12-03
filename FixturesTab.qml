@@ -34,10 +34,20 @@ Column {
   property bool upcomingExpanded: false
   property bool recentExpanded: false
   property bool spotlightExpanded: false
+  property bool searchOpen: false
+  property string searchQuery: ""
   readonly property bool spotlightVisible: spotlightCard.visible
 
   function toggleRecent() { recentExpanded = !recentExpanded }
   function toggleSpotlightDetails() { spotlightExpanded = !spotlightExpanded }
+  function openSearch() {
+    searchOpen = true
+    Qt.callLater(function() { matchSearchInput.forceActiveFocus() })
+  }
+  function closeSearch() {
+    searchQuery = ""
+    searchOpen = false
+  }
 
   readonly property var liveGroup: {
     var groups = controller.matchGroups || []
@@ -81,18 +91,20 @@ Column {
 
   readonly property var filteredMatchGroups: {
     var sub = controller.scheduleSubSection || "all"
+    var baseGroups = []
     if (sub === "news") return []
     if (sub === "recent") {
-      return recentGroup ? [recentGroup] : []
+      baseGroups = recentGroup ? [recentGroup] : []
+    } else if (sub === "upcoming") {
+      if (liveGroup) baseGroups.push(liveGroup)
+      if (upcomingGroup) baseGroups.push(upcomingGroup)
+    } else {
+      // "all"
+      baseGroups = controller.matchGroups || []
     }
-    if (sub === "upcoming") {
-      var res = []
-      if (liveGroup) res.push(liveGroup)
-      if (upcomingGroup) res.push(upcomingGroup)
-      return res
-    }
-    // "all"
-    return controller.matchGroups || []
+    return root.searchQuery.trim() !== ""
+      ? Model.filterMatchGroups(baseGroups, root.searchQuery)
+      : baseGroups
   }
 
   function moveSubSection(delta) {
@@ -590,6 +602,87 @@ Column {
             cursorShape: Qt.PointingHandCursor
             onClicked: controller.scheduleSubSection = modelData.key
           }
+        }
+      }
+    }
+  }
+
+  // Keyboard-activated quick filter ("/" to open, Escape to close)
+  Rectangle {
+    id: matchSearchBar
+    visible: root.searchOpen || root.searchQuery !== ""
+    width: parent.width
+    implicitHeight: Style.space(34)
+    radius: theme.subtleRadius(6)
+    color: theme.mutedColor(root.fgColor, 0.05)
+    border.width: 1
+    border.color: matchSearchInput.activeFocus ? Commons.Color.accent : theme.mutedColor(root.fgColor, 0.14)
+
+    Row {
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(8)
+      spacing: Style.space(8)
+
+      ActionIcon {
+        anchors.verticalCenter: parent.verticalCenter
+        name: "search"
+        color: matchSearchInput.activeFocus ? Commons.Color.accent : theme.mutedColor(root.fgColor, 0.55)
+        iconSize: Style.font.body
+      }
+
+      Item {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(0, parent.width - Style.space(48))
+        height: parent.height
+
+        TextInput {
+          id: matchSearchInput
+          anchors.fill: parent
+          verticalAlignment: TextInput.AlignVCenter
+          text: root.searchQuery
+          color: root.fgColor
+          selectionColor: Util.alpha(Commons.Color.accent, 0.35)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+          clip: true
+          Accessible.role: Accessible.EditableText
+          Accessible.name: "Filter matches by team or competition"
+          onTextEdited: root.searchQuery = text
+          Keys.onEscapePressed: root.closeSearch()
+        }
+
+        PlainText {
+          visible: matchSearchInput.text === ""
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.left: parent.left
+          anchors.right: parent.right
+          text: "Filter teams, leagues, or rounds…"
+          color: theme.mutedColor(root.fgColor, 0.45)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+          elide: Text.ElideRight
+        }
+      }
+
+      Item {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(22)
+        height: Style.space(22)
+
+        ActionIcon {
+          anchors.centerIn: parent
+          name: "close"
+          color: closeSearchMouse.containsMouse ? root.fgColor : theme.mutedColor(root.fgColor, 0.55)
+          iconSize: Style.font.caption
+        }
+
+        MouseArea {
+          id: closeSearchMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.closeSearch()
         }
       }
     }

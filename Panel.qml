@@ -11,6 +11,7 @@ import "controllers/PanelPolicy.js" as Policy
 import "controllers/PanelDiagnostics.js" as Diagnostics
 import "controllers/PanelState.js" as PanelState
 import "controllers/PanelDetails.js" as PanelDetails
+import "ServiceBridge.js" as ServiceBridge
 
 Panel {
   id: root
@@ -26,6 +27,66 @@ Panel {
   property var anchorItem: null
   property bool openedFromHotkey: false
   property bool routedExplicitly: false
+  property bool hudVisible: false
+  property string hudDismissedMatchId: ""
+  readonly property bool autoShowHudOnLive: setting("autoShowHudOnLive", false) === true
+  readonly property string hudPositionSetting: {
+    var pos = String(setting("hudPosition", "top-right") || "top-right")
+    return (pos === "bottom-right" || pos === "top-center") ? pos : "top-right"
+  }
+
+  function publishHudSnapshot() {
+    var fm = root.featuredMatch
+    var fmId = fm && fm.id ? String(fm.id) : ""
+    if (root.autoShowHudOnLive && root.favoriteTeamLive === true && !root.hudVisible && fmId !== "" && root.hudDismissedMatchId !== fmId) {
+      root.hudVisible = true
+    } else if (!root.favoriteTeamLive && root.hudDismissedMatchId !== "") {
+      root.hudDismissedMatchId = ""
+    }
+    ServiceBridge.publish({
+      favoriteLive: root.favoriteTeamLive === true,
+      favoriteSummary: root.favoriteSummaryText || "",
+      favoriteLiveState: root.favoriteLiveState || "",
+      activeSportIcon: root.activeSportIcon || "⚽",
+      antiSpoiler: root.antiSpoiler === true,
+      hudVisible: root.hudVisible === true,
+      hudPosition: root.hudPositionSetting,
+      homeName: fm && fm.home ? (fm.home.shortName || fm.home.name || "") : "",
+      awayName: fm && fm.away ? (fm.away.shortName || fm.away.name || "") : "",
+      scoreText: fm ? (fm.scoreText || "") : "",
+      liveTime: fm ? (fm.liveTime || "") : "",
+      leagueName: fm ? (fm.leagueName || "") : ""
+    })
+  }
+
+  function setHudVisible(visible) {
+    var next = Boolean(visible)
+    if (!next && root.featuredMatch && root.featuredMatch.id) {
+      root.hudDismissedMatchId = String(root.featuredMatch.id)
+    } else if (next) {
+      root.hudDismissedMatchId = ""
+    }
+    root.hudVisible = next
+    root.publishHudSnapshot()
+  }
+
+  function toggleHud() {
+    root.setHudVisible(!root.hudVisible)
+  }
+
+  function openFromHud() {
+    if (root.liveCount > 0) root.tabIndex = 1
+    root.showingSettings = false
+    root.open()
+  }
+
+  onFavoriteTeamLiveChanged: publishHudSnapshot()
+  onFavoriteSummaryTextChanged: publishHudSnapshot()
+  onFavoriteLiveStateChanged: publishHudSnapshot()
+  onActiveSportIconChanged: publishHudSnapshot()
+  onFeaturedMatchChanged: publishHudSnapshot()
+  onAutoShowHudOnLiveChanged: publishHudSnapshot()
+  onHudPositionSettingChanged: publishHudSnapshot()
 
   // Long slates (a full MLB week, an F1 season) must scroll instead of
   // stretching the card to the whole screen: cap content at ~72% of the
@@ -174,9 +235,12 @@ Panel {
   property var selectedTeamIds: []
   property string standingsLeagueId: "47"
   property bool antiSpoiler: false
-  onAntiSpoilerChanged: if (antiSpoiler) {
-    revealedMatchIds = ({})
-    cancelPendingNotifications()
+  onAntiSpoilerChanged: {
+    if (antiSpoiler) {
+      revealedMatchIds = ({})
+      cancelPendingNotifications()
+    }
+    publishHudSnapshot()
   }
   property bool enableNotifications: true
   property var revealedMatchIds: ({})
@@ -368,9 +432,9 @@ Panel {
   readonly property var fixtureFilterOptions: {
     var opts = []
     if (activeSport === "f1") {
-      opts.push({ value: "all", label: "🏁 2026 Grand Prix Calendar" })
+      opts.push({ value: "all", label: "🏁 Grand Prix Calendar" })
       if (selectedTeamIds.length > 0) {
-        opts.push({ value: "team", label: "★ " + (root.teamNameFor(selectedTeamIds[0]) || "My Favorite Driver") })
+        opts.push({ value: "team", label: "★ " + (root.teamNameFor(selectedTeamIds[0]) || "Followed Driver") })
       }
       return opts
     }
@@ -379,7 +443,7 @@ Panel {
       if (selectedTeamIds.length === 1) {
         opts.push({ value: "team", label: "★ " + root.teamNameFor(selectedTeamIds[0]) })
       } else {
-        opts.push({ value: "team", label: "★ All Followed Favorites (" + selectedTeamIds.length + ")" })
+        opts.push({ value: "team", label: "★ All followed (" + selectedTeamIds.length + ")" })
         for (var f = 0; f < selectedTeamIds.length; f++) {
           opts.push({ value: "fav_" + selectedTeamIds[f], label: "★ " + root.teamNameFor(selectedTeamIds[f]) })
         }
@@ -539,6 +603,9 @@ Panel {
     onTriggered: {
       if (!root.mockModeOverride) root.nowMs = Date.now()
       if (root.nextKickoffMatch && root.nextKickoffMs <= root.nowMs) root.refreshNextKickoff()
+      if (root.enableNotifications && root.backgroundUpdates && root.allMatches.length > 0 && !root.notificationBaselinePending && !root.loading) {
+        root.checkScoreNotifications()
+      }
     }
   }
 
@@ -1250,7 +1317,7 @@ Panel {
       activeSport: root.activeSport,
       favoriteIds: root.selectedTeamIds,
       antiSpoiler: root.antiSpoiler,
-      nowMs: root.nowMs
+      nowMs: root.mockModeOverride ? root.nowMs : Date.now()
     })
     var events = Model.arrayFrom(result.notifications)
     for (var i = 0; i < events.length; i++) {
@@ -1685,10 +1752,11 @@ Panel {
     workerTeam.handled = true
     var id = String(workerTeam.teamId || "")
     var payload = String(raw || "")
-    var valid = payload.trim() !== "" && Model.isTeamPagePayload(payload, id)
+    var props = payload.length > 0 ? Model.extractPageProps(payload) : null
+    var valid = !!(props && Model.isTeamPagePayload(props, id))
     var parsed = []
     if (valid) {
-      try { parsed = Model.parseTeamPage(payload, id) } catch (e) { valid = false }
+      try { parsed = Model.parseTeamPage(props, id) } catch (e) { valid = false }
     }
     if (!valid) {
       retryOrAdvanceTeamPage(id)
@@ -1746,7 +1814,7 @@ Panel {
     w.handled = true
     var id = w.leagueId
     var page = null
-    if (String(raw || "").trim()) {
+    if (raw && String(raw).length > 0) {
       try { page = Model.parseLeaguePage(raw, id) } catch (e) { page = null }
     }
     // A page that parses but yields no matches AND no standings is almost
@@ -2567,6 +2635,8 @@ Panel {
   }
 
   Component.onCompleted: {
+    ServiceBridge.registerController(root)
+    publishHudSnapshot()
     evictStaleLogos()
     notificationProbe.running = true
     loadStateSecure()
@@ -2578,6 +2648,7 @@ Panel {
   // Without this, in-flight workers keep writing to the on-disk crest cache
   // and dispatching desktop notifications after the panel is gone.
   Component.onDestruction: {
+    ServiceBridge.unregisterController(root)
     root.tearingDown = true
     stopNetworkWorkers()
     for (var localWorker of [logoScanProc, logoEvictProc, notificationProbe, matchOpener])
@@ -2948,6 +3019,8 @@ Panel {
     function toggle(): void { root.toggle() }
     function refresh(): void { if (root.ipcThrottle()) root.refresh() }
     function toggleSpoiler(): void { if (root.ipcThrottle()) root.toggleSpoiler() }
+    function toggleHud(): void { if (root.ipcThrottle()) root.toggleHud() }
+    function getHudVisible(): bool { return root.hudVisible }
     function toggleBackgroundUpdates(): void { if (root.ipcThrottle()) root.toggleBackgroundUpdates() }
     function toggleBarTicker(): void { if (root.ipcThrottle()) root.toggleBarTicker() }
     function toggleSpotlight(): void { if (root.ipcThrottle()) root.toggleSpotlight() }
@@ -3055,13 +3128,23 @@ Panel {
       }
       onActivateRequested: root.activateFocus()
       onCloseRequested: {
-        if (root.showingSettings) root.showingSettings = false
+        if (fixturesTab.searchOpen) fixturesTab.closeSearch()
+        else if (root.showingSettings) root.showingSettings = false
         else root.close()
       }
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(text) {
         if (text === "r" || text === "R") root.refresh()
         else if (text === "s" || text === "S") root.toggleSpoiler()
+        else if (text === "h" || text === "H") root.toggleHud()
+        else if (text === "/" && !root.showingSettings && root.tabIndex === 0) fixturesTab.openSearch()
+        else if (!root.showingSettings && text === "1") root.tabIndex = 0
+        else if (!root.showingSettings && text === "2") root.tabIndex = 1
+        else if (!root.showingSettings && text === "3") {
+          root.tabIndex = 2
+          root.ensureStandingsSelection()
+          if (root.standingsRows.length === 0 && !root.loading) root.refresh()
+        }
       }
 
       PanelHeader {

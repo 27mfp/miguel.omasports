@@ -156,7 +156,7 @@ function diffMatchNotifications(matches, previous, options) {
       if (m.status === "upcoming" && !upcomingNotified) {
         var kickoffMs = Core.parseMatchTimeMs(m)
         if (!isNaN(kickoffMs)) {
-          var diffMins = Math.floor((kickoffMs - now) / 60000)
+          var diffMins = Math.ceil((kickoffMs - now) / 60000)
           if (diffMins > 0 && diffMins <= 15) {
             notifications.push({
               kind: "upcoming",

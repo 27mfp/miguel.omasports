@@ -85,6 +85,16 @@ test("notification diff emits one upcoming warning, handles F1, and prunes old h
   const reappeared = { ...upcoming, id: "stale", time: "2026-08-22T19:40:00Z", home: { id: "9825", name: "Arsenal" }, away: { id: "9826", name: "Crystal Palace" } }
   const baseline = Model.diffMatchNotifications([reappeared], stale, { activeSport: "football", favoriteIds: ["9825"], nowMs: now })
   assert.equal(baseline.notifications.length, 0)
+
+  // Match starting in 45 seconds still emits a 1m upcoming alert (Math.ceil)
+  const soonPrev = {
+    soon: { homeScore: 0, awayScore: 0, status: "upcoming", notifiedUpcoming: false, seenAt: now - 30000 }
+  }
+  const soonMatch = { ...upcoming, id: "soon", time: new Date(now + 45000).toISOString() }
+  const soonRes = Model.diffMatchNotifications([soonMatch], soonPrev, { activeSport: "football", favoriteIds: ["9825"], nowMs: now })
+  assert.equal(soonRes.notifications.length, 1)
+  assert.equal(soonRes.notifications[0].kind, "upcoming")
+  assert.equal(soonRes.notifications[0].minutes, 1)
 })
 
 test("notification diff emits finished notifications for concluded matches", () => {

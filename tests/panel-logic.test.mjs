@@ -115,11 +115,20 @@ test("panel state parsing, migration fallbacks and serialization", () => {
 })
 
 test("panel detail selection and reconciliation are pure", () => {
+  let extractCalls = 0
+  let parseDetailsArg = null
+  const extractedProps = { content: {} }
   const api = {
     liveMatches: () => [{ id: "live-1" }],
     arrayFrom: value => Array.from(value || []),
-    parseDetails: () => ({ finished: true, reason: "FT", liveTime: "", liveScore: "" }),
-    extractPageProps: () => ({ content: {} }),
+    parseDetails: arg => {
+      parseDetailsArg = arg
+      return { finished: true, reason: "FT", liveTime: "", liveScore: "" }
+    },
+    extractPageProps: () => {
+      extractCalls++
+      return extractedProps
+    },
     parseFotmobEvents: () => ({ goals: [], redCards: [] }),
     parseFotmobForm: () => ({ home: [], away: [] }),
     parseFotmobStats: () => null
@@ -131,6 +140,8 @@ test("panel detail selection and reconciliation are pure", () => {
   assert.equal(Details.wantedDetails(true, "nba", [], {}, [], [], 0, api).length, 0)
 
   const enriched = Details.enrich("<html></html>", "live-1", {}, {}, {}, {}, api)
+  assert.equal(extractCalls, 1)
+  assert.equal(parseDetailsArg, extractedProps)
   assert.equal(enriched.details["live-1"].finished, true)
   assert.equal(enriched.events, null)
   const existing = [
@@ -144,4 +155,16 @@ test("panel detail selection and reconciliation are pure", () => {
   assert.equal(reconciled.allMatches[1].status, "live")
   assert.equal(reconciled.teamTouched, true)
   assert.equal(reconciled.teamMatchesRaw[0].status, "finished")
+
+  // Detail liveScore updates numeric homeScore/awayScore so goal notifications fire immediately
+  const liveScored = Details.reconcile(
+    { finished: false, liveTime: "62'", liveScore: "2 - 1" },
+    "live-1",
+    [{ id: "live-1", status: "live", homeScore: 1, awayScore: 1, scoreText: "1–1", liveTime: "58'" }],
+    [],
+    api
+  )
+  assert.equal(liveScored.allMatches[0].homeScore, 2)
+  assert.equal(liveScored.allMatches[0].awayScore, 1)
+  assert.equal(liveScored.allMatches[0].scoreText, "2–1")
 })

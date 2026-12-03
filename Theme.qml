@@ -17,13 +17,19 @@ import qs.Commons as Commons
 // as a child of their single root Item — do not `import "Theme.qml"`
 // (that is a directory import and fails at runtime).
 QtObject {
-  // Semantic states keep their meaning while remaining legible on light themes.
+  // Semantic states derive from the active Omarchy theme while keeping
+  // legibility on both light and dark backgrounds.
   readonly property bool lightBackground: 0.299 * Commons.Color.background.r + 0.587 * Commons.Color.background.g + 0.114 * Commons.Color.background.b > 0.6
-  readonly property color positiveColor: lightBackground ? "#187a3d" : "#22c55e"
-  readonly property color negativeColor: lightBackground ? "#b92f3a" : "#ef4444"
-  readonly property color warningColor: lightBackground ? "#956000" : "#f59e0b"
-  readonly property color zoneColor: lightBackground ? "#08785d" : "#10b981"
-  readonly property color podiumColor: lightBackground ? "#956000" : "#eab308"
+  readonly property color positiveColor: Qt.hsla(0.39, lightBackground ? 0.66 : 0.70, lightBackground ? 0.30 : 0.48, 1.0)
+  readonly property color negativeColor: Commons.Color.urgent
+  readonly property color warningColor: Qt.hsla(0.10, lightBackground ? 0.85 : 0.90, lightBackground ? 0.34 : 0.52, 1.0)
+  readonly property color zoneColor: Commons.Color.accent
+  readonly property color podiumColor: Qt.hsla(0.12, lightBackground ? 0.82 : 0.85, lightBackground ? 0.34 : 0.50, 1.0)
+
+  // Shared motion tokens so transitions feel consistent across rows, tabs, and overlays.
+  readonly property int motionFastMs: 120
+  readonly property int motionNormalMs: 180
+  readonly property int motionSlowMs: 260
 
   function mutedColor(c, a) {
     return Qt.rgba(c.r, c.g, c.b, a)

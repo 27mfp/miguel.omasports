@@ -45,16 +45,16 @@ test("Monogram derivation formats acronyms (SL, FC, LAL, BOS, ARS)", () => {
 })
 
 test("Monogram derivation handles multi-word club names without abbreviation", () => {
-  assert.equal(Model.monogramText("", "Real Madrid"), "RM")
-  assert.equal(Model.monogramText("", "Manchester United"), "MU")
-  assert.equal(Model.monogramText("", "Paris Saint-Germain"), "PS")
-  assert.equal(Model.monogramText("", "Red Bull Racing"), "RB")
-  assert.equal(Model.monogramText("", "Ferrari F1"), "FF")
+  assert.equal(Model.monogramText("", "Real Madrid"), "RMA")
+  assert.equal(Model.monogramText("", "Manchester United"), "MUN")
+  assert.equal(Model.monogramText("", "Paris Saint-Germain"), "PSG")
+  assert.equal(Model.monogramText("", "Red Bull Racing"), "RBR")
+  assert.equal(Model.monogramText("", "Ferrari F1"), "FF1")
 })
 
 test("Monogram derivation handles single-word names and edge cases cleanly", () => {
-  assert.equal(Model.monogramText("", "Benfica"), "BE")
-  assert.equal(Model.monogramText("", "Chelsea"), "CH")
+  assert.equal(Model.monogramText("", "Benfica"), "BEN")
+  assert.equal(Model.monogramText("", "Chelsea"), "CHE")
   assert.equal(Model.monogramText("", "A"), "A")
   assert.equal(Model.monogramText("", "   "), "?")
   assert.equal(Model.monogramText("", ""), "?")

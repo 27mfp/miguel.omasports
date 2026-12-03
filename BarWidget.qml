@@ -7,6 +7,7 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "miguel.omasports"
+  Theme { id: theme }
 
   // Shape contract for shell.summon/hide/toggle routing
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
@@ -124,15 +125,15 @@ BarWidget {
     radius: width / 2
     color: root.favoriteLive
       ? (root.favoriteLiveState === "leading"
-         ? "#22c55e"
+         ? theme.positiveColor
          : (root.favoriteLiveState === "trailing"
-            ? "#ef4444"
+            ? theme.negativeColor
             : (root.favoriteLiveState === "tied"
-               ? "#f59e0b"
+               ? theme.warningColor
                : (root.bar ? root.bar.urgent : Commons.Color.urgent))))
       : Commons.Color.accent
     border.width: 1
-    border.color: Qt.rgba(0, 0, 0, 0.35)
+    border.color: theme.mutedColor(Commons.Color.background, 0.55)
 
     SequentialAnimation on opacity {
       running: liveDot.visible

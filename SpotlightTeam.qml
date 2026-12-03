@@ -85,9 +85,10 @@ Item {
           PlainText {
             anchors.centerIn: parent
             text: modelData
-            font.pixelSize: 8
+            font.family: Style.font.family
+            font.pixelSize: Math.max(8, Math.round(Style.space(8)))
             font.bold: true
-            color: "#ffffff"
+            color: modelData === "D" ? root.fgColor : theme.onAccent(parent.color)
           }
         }
       }

@@ -27,13 +27,13 @@ function wantedDetails(monitoringAllowed, sport, allMatches, matchDetails, teamM
 }
 
 function enrich(raw, id, matchDetails, matchEvents, matchForm, matchStats, api) {
-  var parsed = api.parseDetails(raw)
+  var props = api.extractPageProps(raw)
+  var parsed = api.parseDetails(props)
   if (!parsed) return null
   var details = copyMap(matchDetails)
   details[id] = parsed
   var result = { parsed: parsed, details: details, events: null, form: null, stats: null }
 
-  var props = api.extractPageProps(raw)
   if (props && props.content) {
     var evs = api.parseFotmobEvents(props.content)
     if (evs && (evs.goals.length > 0 || evs.redCards.length > 0)) {
@@ -63,7 +63,7 @@ function isFullTime(parsed) {
     (parsed.statusLong && /full|extra|penalt|finish|ended/i.test(parsed.statusLong))
 }
 
-function applyToMatches(matches, id, parsed, isFT, api) {
+function applyDetailsToMatches(matches, id, parsed, isFT, api, stopAfterFirst) {
   var next = api.arrayFrom(matches)
   var touched = false
   for (var i = 0; i < next.length; i++) {
@@ -80,38 +80,29 @@ function applyToMatches(matches, id, parsed, isFT, api) {
       touched = true
     }
     if (parsed.liveScore && copy.status === "live") {
-      copy.scoreText = parsed.liveScore
+      var rawScore = String(parsed.liveScore)
+      var scoreMatch = rawScore.match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/)
+      if (scoreMatch) {
+        copy.homeScore = parseInt(scoreMatch[1], 10) || 0
+        copy.awayScore = parseInt(scoreMatch[2], 10) || 0
+        copy.scoreText = copy.homeScore + "–" + copy.awayScore
+      } else {
+        copy.scoreText = rawScore
+      }
       touched = true
     }
     next[i] = copy
+    if (stopAfterFirst) break
   }
   return { matches: next, touched: touched }
 }
 
+function applyToMatches(matches, id, parsed, isFT, api) {
+  return applyDetailsToMatches(matches, id, parsed, isFT, api, false)
+}
+
 function applyToTeamMatches(matches, id, parsed, isFT, api) {
-  var next = api.arrayFrom(matches)
-  var touched = false
-  for (var i = 0; i < next.length; i++) {
-    if (String(next[i].id) !== id) continue
-    var copy = Object.assign({}, next[i])
-    if (isFT && copy.status === "live") {
-      copy.status = "finished"
-      copy.statusReason = parsed.reason || "FT"
-      copy.liveTime = ""
-      touched = true
-    }
-    if (parsed.liveTime && copy.status === "live") {
-      copy.liveTime = parsed.liveTime
-      touched = true
-    }
-    if (parsed.liveScore && copy.status === "live") {
-      copy.scoreText = parsed.liveScore
-      touched = true
-    }
-    next[i] = copy
-    break
-  }
-  return { matches: next, touched: touched }
+  return applyDetailsToMatches(matches, id, parsed, isFT, api, true)
 }
 
 function reconcile(parsed, id, allMatches, teamMatchesRaw, api) {

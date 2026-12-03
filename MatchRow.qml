@@ -163,14 +163,16 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(8)
 
-          PlainText {
-            text: modelData.countryFlag || "🏁"
-            font.pixelSize: Style.font.heading
+          FlagBadge {
+            id: raceFlagBadge
+            flag: modelData.countryFlag || ""
+            flagWidth: Style.space(22)
+            foreground: root.fgColor
             anchors.verticalCenter: parent.verticalCenter
           }
 
           Column {
-            width: parent.width - Style.space(28)
+            width: Math.max(0, parent.width - raceFlagBadge.width - Style.space(8))
             anchors.verticalCenter: parent.verticalCenter
             spacing: 1
 

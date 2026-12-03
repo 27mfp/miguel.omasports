@@ -144,8 +144,11 @@ Item {
 
         Row {
           anchors.left: parent.left
+          anchors.right: liveTimePill.left
+          anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(6)
+          clip: true
 
           PlainText {
             text: root.activeSportIcon
@@ -254,14 +257,25 @@ Item {
             crestSize: root.isF1 ? 0 : Style.space(26)
           }
 
+          FlagBadge {
+            id: liveF1Flag
+            visible: root.isF1 && Boolean(root.match.countryFlag)
+            x: Math.max(0, liveHomeText.x + liveHomeText.width - Math.min(liveHomeText.width, liveHomeText.paintedWidth) - width - Style.space(6))
+            anchors.verticalCenter: parent.verticalCenter
+            flag: root.match.countryFlag || ""
+            flagWidth: Style.space(22)
+            foreground: root.fgColor
+          }
+
           PlainText {
             id: liveHomeText
             anchors.left: parent.left
+            anchors.leftMargin: liveF1Flag.visible ? (liveF1Flag.width + Style.space(6)) : 0
             anchors.right: liveHomeCrest.left
             anchors.rightMargin: root.isF1 ? 0 : Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
             text: {
-              if (root.isF1) return (root.match.countryFlag ? root.match.countryFlag + " " : "") + (root.match.raceName || root.homeFullName)
+              if (root.isF1) return root.match.raceName || root.homeFullName
               return root.sideName(root.match.home, root.homeFullName)
             }
             color: root.favTeamId === String(root.match.home && root.match.home.id)
@@ -539,7 +553,7 @@ Item {
           // The F1 card already names the circuit; the footer adds only where it is.
           text: root.isF1
             ? ("📍 " + [root.match.locality, root.match.country].filter(function(x) { return Boolean(x) }).join(", "))
-            : ((root.matchSubline && root.matchSubline(root.match)) ? root.matchSubline(root.match) : "● Live in progress")
+            : ((root.matchSubline && root.matchSubline(root.match)) ? root.matchSubline(root.match) : "● In progress")
           color: theme.mutedColor(root.fgColor, 0.55)
           font.family: Style.font.family
           font.pixelSize: Style.font.caption

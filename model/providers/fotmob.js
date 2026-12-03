@@ -4,6 +4,110 @@
 
 // FotMob HTML/JSON parsing (league page, team page, match details, events, stats).
 
+var MAX_HTML_LENGTH = 4 * 1024 * 1024
+
+function isAsciiSpace(code) {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12
+}
+
+function isScriptTagStart(html, pos, len) {
+  if (pos + 6 >= len) return false
+  if (html.slice(pos, pos + 6).toLowerCase() !== "script") return false
+  var next = html.charCodeAt(pos + 6)
+  return isAsciiSpace(next) || next === 62 || next === 47
+}
+
+function extractNextDataJson(html) {
+  var len = html.length
+  if (len > MAX_HTML_LENGTH) return ""
+  var pos = 0
+  while (pos < len) {
+    var lt = html.indexOf("<", pos)
+    if (lt === -1) return ""
+    pos = lt + 1
+    if (!isScriptTagStart(html, pos, len)) continue
+    pos += 6
+
+    // Single-pass scan of the <script ...> opening tag attributes.
+    var id = ""
+    var type = ""
+    var tagClosed = false
+    while (pos < len) {
+      while (pos < len && isAsciiSpace(html.charCodeAt(pos))) pos++
+      if (pos >= len) return ""
+      var ch = html.charCodeAt(pos)
+      if (ch === 62) {
+        pos++
+        tagClosed = true
+        break
+      }
+      if (ch === 47) {
+        pos++
+        continue
+      }
+      var nameStart = pos
+      while (pos < len) {
+        var nc = html.charCodeAt(pos)
+        if (isAsciiSpace(nc) || nc === 61 || nc === 62 || nc === 47) break
+        pos++
+      }
+      var name = html.slice(nameStart, pos).toLowerCase()
+      while (pos < len && isAsciiSpace(html.charCodeAt(pos))) pos++
+      var value = ""
+      if (pos < len && html.charCodeAt(pos) === 61) {
+        pos++
+        while (pos < len && isAsciiSpace(html.charCodeAt(pos))) pos++
+        if (pos < len) {
+          var q = html.charCodeAt(pos)
+          if (q === 34 || q === 39) {
+            pos++
+            var closeQuote = html.indexOf(q === 34 ? '"' : "'", pos)
+            if (closeQuote === -1) return ""
+            value = html.slice(pos, closeQuote)
+            pos = closeQuote + 1
+          } else {
+            var valStart = pos
+            while (pos < len) {
+              var vc = html.charCodeAt(pos)
+              if (isAsciiSpace(vc) || vc === 62) break
+              pos++
+            }
+            value = html.slice(valStart, pos)
+          }
+        }
+      }
+      if (name === "id") id = value
+      else if (name === "type") type = value.toLowerCase()
+    }
+    if (!tagClosed) return ""
+
+    // Single-pass scan for the matching </script> closing tag.
+    var contentStart = pos
+    var contentEnd = -1
+    while (pos < len) {
+      var closeLt = html.indexOf("</", pos)
+      if (closeLt === -1) return ""
+      if (closeLt + 8 < len && html.slice(closeLt + 2, closeLt + 8).toLowerCase() === "script") {
+        var endPos = closeLt + 8
+        while (endPos < len && isAsciiSpace(html.charCodeAt(endPos))) endPos++
+        if (endPos < len && html.charCodeAt(endPos) === 62) {
+          contentEnd = closeLt
+          pos = endPos + 1
+          break
+        }
+        pos = endPos
+      } else {
+        pos = closeLt + 2
+      }
+    }
+    if (contentEnd === -1) return ""
+    if (id === "__NEXT_DATA__" && type === "application/json") {
+      return html.slice(contentStart, contentEnd)
+    }
+  }
+  return ""
+}
+
 function extractPageProps(html) {
   if (!html) return {}
   if (typeof html === "object") {
@@ -11,35 +115,29 @@ function extractPageProps(html) {
     return html
   }
   if (typeof html !== "string") return {}
-  var trimmed = html.trim()
-  if ((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
-      (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]")) {
+  if (html.length > MAX_HTML_LENGTH) return {}
+  var first = 0
+  var last = html.length - 1
+  while (first <= last && isAsciiSpace(html.charCodeAt(first))) first++
+  while (last >= first && isAsciiSpace(html.charCodeAt(last))) last--
+  if (first > last) return {}
+  var firstCh = html.charCodeAt(first)
+  var lastCh = html.charCodeAt(last)
+  if ((firstCh === 123 && lastCh === 125) || (firstCh === 91 && lastCh === 93)) {
     try {
-      var direct = JSON.parse(trimmed)
+      var direct = JSON.parse(first === 0 && last === html.length - 1 ? html : html.slice(first, last + 1))
       if (direct && direct.props && direct.props.pageProps) return direct.props.pageProps
       if (direct && typeof direct === "object") return direct
     } catch (e) {}
   }
-  var scripts = /<script\b((?:"[^"]*"|'[^']*'|[^"'>])*)>([\s\S]*?)<\/script\s*>/gi
-  var script
-  while ((script = scripts.exec(html)) !== null) {
-    var attributes = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g
-    var id = "", type = "", attribute
-    while ((attribute = attributes.exec(script[1])) !== null) {
-      var name = attribute[1].toLowerCase()
-      var value = attribute[2] || attribute[3] || attribute[4] || ""
-      if (name === "id") id = value
-      if (name === "type") type = value.toLowerCase()
-    }
-    if (id !== "__NEXT_DATA__" || type !== "application/json") continue
-    try {
-      var parsed = JSON.parse(script[2])
-      return (parsed && parsed.props && parsed.props.pageProps) || {}
-    } catch (e) {
-      return {}
-    }
+  var payload = extractNextDataJson(html)
+  if (!payload) return {}
+  try {
+    var parsed = JSON.parse(payload)
+    return (parsed && parsed.props && parsed.props.pageProps) || {}
+  } catch (e) {
+    return {}
   }
-  return {}
 }
 
 function parseScore(status) {
@@ -147,6 +245,32 @@ function parseDetails(html) {
   return Object.keys(out).length > 0 ? out : null
 }
 
+function classifyLegendZone(title) {
+  var key = String(title || "").toLowerCase()
+  if (key.indexOf("champions league") !== -1 || key.indexOf("promotion") !== -1 || key.indexOf("qualification") !== -1 || key.indexOf("playoff") !== -1)
+    return "europe"
+  if (key.indexOf("relegation") !== -1 || key.indexOf("bottom") !== -1)
+    return "relegation"
+  return ""
+}
+
+function buildZoneMap(legend) {
+  var source = Core.arrayFrom(legend)
+  var map = {}
+  for (var i = 0; i < source.length; i++) {
+    var entry = source[i]
+    if (!entry || !entry.indices) continue
+    var zone = classifyLegendZone(entry.title)
+    if (!zone) continue
+    var indices = Core.arrayFrom(entry.indices)
+    for (var j = 0; j < indices.length; j++) {
+      var idx = Number(indices[j])
+      if (map[idx] === undefined) map[idx] = zone
+    }
+  }
+  return map
+}
+
 function parseStandings(props) {
   var table = props && props.table ? props.table : []
   var tableBlock = null
@@ -158,7 +282,7 @@ function parseStandings(props) {
   var tableData = tableBlock && tableBlock.data ? tableBlock.data : {}
   var tableValues = tableData.table || {}
   var rows = Core.arrayFrom(tableValues.all)
-  var legend = Core.arrayFrom(tableData.legend)
+  var zoneByIndex = buildZoneMap(tableData.legend)
   var result = []
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i]
@@ -175,7 +299,7 @@ function parseStandings(props) {
       losses: parseInt(r.losses, 10) || 0,
       gd: parseInt(r.goalConDiff, 10) || 0,
       pts: parseInt(r.pts, 10) || 0,
-      zone: zoneFromLegend(legend, i)
+      zone: zoneByIndex[i] || ""
     })
   }
   return result
@@ -186,15 +310,11 @@ function zoneFromLegend(legend, idx) {
   for (var i = 0; i < source.length; i++) {
     var entry = source[i]
     if (!entry || !entry.indices) continue
+    var zone = classifyLegendZone(entry.title)
+    if (!zone) continue
     var indices = Core.arrayFrom(entry.indices)
     for (var j = 0; j < indices.length; j++) {
-      if (Number(indices[j]) === idx) {
-        var key = String(entry.title || "").toLowerCase()
-        if (key.indexOf("champions league") !== -1 || key.indexOf("promotion") !== -1 || key.indexOf("qualification") !== -1 || key.indexOf("playoff") !== -1)
-          return "europe"
-        if (key.indexOf("relegation") !== -1 || key.indexOf("bottom") !== -1)
-          return "relegation"
-      }
+      if (Number(indices[j]) === idx) return zone
     }
   }
   return ""

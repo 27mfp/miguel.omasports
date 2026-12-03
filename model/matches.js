@@ -172,16 +172,46 @@ function compareMatchTimes(a, b) {
   return ta - tb
 }
 
+function sortMatchesByTime(list) {
+  if (list.length <= 1) return list
+  var keyed = new Array(list.length)
+  for (var i = 0; i < list.length; i++) {
+    keyed[i] = { match: list[i], time: Core.parseMatchTimeMs(list[i]) }
+  }
+  keyed.sort(function(a, b) {
+    var ta = a.time
+    var tb = b.time
+    if (isNaN(ta) && isNaN(tb)) return 0
+    if (isNaN(ta)) return 1
+    if (isNaN(tb)) return -1
+    return ta - tb
+  })
+  for (var j = 0; j < keyed.length; j++) {
+    list[j] = keyed[j].match
+  }
+  return list
+}
+
 function matchesForTeam(matches, teamIdOrIds, sport) {
   var s = String(sport || "football").toLowerCase()
   var rawIds = Array.isArray(teamIdOrIds) ? teamIdOrIds : [teamIdOrIds]
-  var ids = []
+  var idSet = {}
+  var nameSet = {}
+  var hasIds = false
+  var hasNonNumeric = false
   for (var k = 0; k < rawIds.length; k++) {
     var str = String(rawIds[k] || "").trim().toLowerCase()
-    if (str && ids.indexOf(str) === -1) ids.push(str)
+    if (!str || idSet[str]) continue
+    idSet[str] = true
+    hasIds = true
+    if (!isNumericIdentifier(str)) {
+      nameSet[str] = true
+      hasNonNumeric = true
+    }
   }
-  if (ids.length === 0) return []
+  if (!hasIds) return []
 
+  var isF1 = s === "f1"
   var result = []
   var seen = {}
   var source = Core.arrayFrom(matches)
@@ -190,34 +220,27 @@ function matchesForTeam(matches, teamIdOrIds, sport) {
     if (!m || seen[m.id]) continue
     var homeId = String(m.home && m.home.id || "").toLowerCase()
     var awayId = String(m.away && m.away.id || "").toLowerCase()
-    var homeName = String(m.home && m.home.name || "").trim().toLowerCase()
-    var awayName = String(m.away && m.away.name || "").trim().toLowerCase()
-    var homeShort = String(m.home && m.home.shortName || "").trim().toLowerCase()
-    var awayShort = String(m.away && m.away.shortName || "").trim().toLowerCase()
-    // F1 races may carry driver/constructor ids on the match payload itself
-    // (per-race participation), in addition to the home/away placeholders.
-    var driverId = String(m.driverId || "").toLowerCase()
-    var constructorId = String(m.constructorId || "").toLowerCase()
 
-    var matchFound = false
-    for (var j = 0; j < ids.length; j++) {
-      var id = ids[j]
-      // Provider ids are authoritative. Do not use substring matching for
-      // numeric ids: team id "7" must not match a team named "76ers".
-      if (homeId === id || awayId === id) {
+    // Provider ids are authoritative. Do not use substring matching for
+    // numeric ids: team id "7" must not match a team named "76ers".
+    var matchFound = !!(idSet[homeId] || idSet[awayId])
+    if (!matchFound && hasNonNumeric) {
+      var homeName = String(m.home && m.home.name || "").trim().toLowerCase()
+      var awayName = String(m.away && m.away.name || "").trim().toLowerCase()
+      var homeShort = String(m.home && m.home.shortName || "").trim().toLowerCase()
+      var awayShort = String(m.away && m.away.shortName || "").trim().toLowerCase()
+      if (nameSet[homeName] || nameSet[awayName] || nameSet[homeShort] || nameSet[awayShort]) {
         matchFound = true
-        break
       }
-      if (!isNumericIdentifier(id) && (homeName === id || awayName === id || homeShort === id || awayShort === id)) {
-        matchFound = true
-        break
-      }
+    }
+    if (!matchFound && isF1) {
       // F1: a favorite is a driver or constructor id, which only lives on
       // race payloads (not on home/away placeholders). Without this branch
       // every followed driver would see zero races.
-      if (s === "f1" && (driverId === id || constructorId === id)) {
+      var driverId = String(m.driverId || "").toLowerCase()
+      var constructorId = String(m.constructorId || "").toLowerCase()
+      if (idSet[driverId] || idSet[constructorId]) {
         matchFound = true
-        break
       }
     }
     if (matchFound) {
@@ -225,8 +248,7 @@ function matchesForTeam(matches, teamIdOrIds, sport) {
       result.push(m)
     }
   }
-  result.sort(compareMatchTimes)
-  return result
+  return sortMatchesByTime(result)
 }
 
 function matchesForLeague(matches, leagueId) {
@@ -238,8 +260,47 @@ function matchesForLeague(matches, leagueId) {
     var m = source[i]
     if (m && String(m.leagueId) === id) result.push(m)
   }
-  result.sort(compareMatchTimes)
-  return result
+  return sortMatchesByTime(result)
+}
+
+function matchMatchesQuery(match, needle) {
+  if (!match) return false
+  var fields = [
+    match.home && match.home.name,
+    match.home && match.home.shortName,
+    match.away && match.away.name,
+    match.away && match.away.shortName,
+    match.leagueName,
+    match.round
+  ]
+  for (var i = 0; i < fields.length; i++) {
+    if (fields[i] && String(fields[i]).toLowerCase().indexOf(needle) !== -1) return true
+  }
+  return false
+}
+
+function filterMatchGroups(groups, query) {
+  var source = Core.arrayFrom(groups)
+  var needle = String(query || "").trim().toLowerCase()
+  if (!needle) return source
+  var filtered = []
+  for (var i = 0; i < source.length; i++) {
+    var g = source[i]
+    if (!g) continue
+    var list = Core.arrayFrom(g.matches)
+    var kept = []
+    for (var j = 0; j < list.length; j++) {
+      if (matchMatchesQuery(list[j], needle)) kept.push(list[j])
+    }
+    if (kept.length > 0) {
+      filtered.push({
+        key: g.key,
+        label: g.label,
+        matches: kept
+      })
+    }
+  }
+  return filtered
 }
 
 function featuredMatchForTeam(teamMatches) {

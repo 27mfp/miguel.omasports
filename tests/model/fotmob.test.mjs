@@ -9,8 +9,27 @@ console.log("FotMob parsers")
 test("parseLeaguePage reads Next.js data with additional script attributes", () => {
   const data = JSON.stringify({ props: { pageProps: { details: { id: 61, name: "Liga Portugal" } } } })
   const html = `<script data-id="__NEXT_DATA__" type="application/json">{}</script>
-    <script type='application/json' id = '__NEXT_DATA__' crossorigin="anonymous">${data}</script>`
+    <script data-gt="a>b" type='application/json' id = '__NEXT_DATA__' crossorigin="anonymous">${data}</script   >`
   assert.equal(Model.parseLeaguePage(html, "61")?.league.name, "Liga Portugal")
+
+  const unquoted = `<SCRIPT id=__NEXT_DATA__ TYPE=APPLICATION/JSON>${data}</SCRIPT>`
+  assert.equal(Model.parseLeaguePage(unquoted, "61")?.league.name, "Liga Portugal")
+})
+test("extractPageProps stays single-pass and bounded on pathological HTML", () => {
+  const cases = [
+    "<script ".repeat(40000),
+    "<script>".repeat(40000),
+    '<script a="'.repeat(40000),
+    "<script id=\"__NEXT_DATA__\" type=\"application/json\">" + "</scri".repeat(40000)
+  ]
+  for (const html of cases) {
+    const start = performance.now()
+    assert.deepEqual(Model.extractPageProps(html), {})
+    const elapsedMs = performance.now() - start
+    assert.ok(elapsedMs < 250, `expected linear scan, took ${elapsedMs.toFixed(1)}ms`)
+  }
+  const oversized = '<script id="__NEXT_DATA__" type="application/json">{}</script>' + " ".repeat(4 * 1024 * 1024)
+  assert.deepEqual(Model.extractPageProps(oversized), {})
 })
 test("parseScore reads scoreStr", () => {
   assert.deepEqual(Model.parseScore({ scoreStr: "2-1" }), { home: 2, away: 1, text: "2–1" })

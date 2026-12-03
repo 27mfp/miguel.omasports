@@ -431,13 +431,21 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: Style.space(8)
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.space(6)
+        spacing: Style.space(7)
 
+        FlagBadge {
+          id: driverFlagBadge
+          visible: Boolean(root.modelData.flag)
+          flag: root.modelData.flag || ""
+          flagWidth: Style.space(20)
+          foreground: root.rowFg
+          anchors.verticalCenter: parent.verticalCenter
+        }
 
         PlainText {
-          width: parent.width
+          width: Math.max(0, parent.width - (driverFlagBadge.visible ? driverFlagBadge.width + Style.space(7) : 0))
           anchors.verticalCenter: parent.verticalCenter
-          text: (root.isFavorite ? "★ " : "") + (root.modelData.flag ? root.modelData.flag + " " : "") + root.modelData.name
+          text: (root.isFavorite ? "★ " : "") + root.modelData.name
           color: root.isFavorite ? Commons.Color.accent : root.rowFg
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall

@@ -5,6 +5,18 @@
 ### Added
 
 - `Marketplace` CI workflow that runs the Omarchy plugin marketplace's update validation and security baseline on every push, pull request and `v*` tag. Any finding, or a capability not listed in `.github/marketplace/allowed-capabilities.json` (currently none), fails the check.
+- Optional **Matchday HUD** (`Overlay.qml` + `Service.qml` + `ServiceBridge.js`) floating scoreboard for your followed live match, with anti-spoiler support, click-to-open, configurable position (`hudPosition`) and `autoShowHudOnLive` setting (`H` shortcut or header button).
+- Keyboard quick filter (`/` to filter matches by team, league or round; `Esc` to clear) and `1`–`3` tab shortcuts.
+- Shared 16-unit `Canvas` vector `ActionIcon.qml` component and `barWidget.aliases` in `manifest.json` for better marketplace/bar search discovery.
+- Bundled offline 4:3 country SVG flags (`assets/flags/*.svg`, MIT-licensed `lipis/flag-icons`) via `FlagBadge.qml` with themed ISO-2 pill fallbacks and `THIRD_PARTY_NOTICES.md`.
+- Local marketplace validation & security baseline runner (`npm run test:marketplace` via `.github/marketplace/check-local.mjs`).
+
+### Fixed & Improved
+
+- Replaced backtracking regexes in `model/providers/fotmob.js` with a bounded (4 MiB), single-pass linear HTML scanner (`extractNextDataJson`) to guarantee O(n) worst-case execution on the shell thread.
+- Eliminated duplicate HTML/JSON parsing of FotMob responses in `controllers/PanelDetails.js` and `Panel.qml`, removed quadratic stdout string concatenation in `NetworkProcess.qml`, and optimized match filtering/time sorting (`O(N)` date parsing) and standings zone lookups.
+- Fixed notification reliability: detail-page score updates now sync numeric `homeScore`/`awayScore` for immediate goal alerts, `clockTicker` evaluates 15-minute kickoff reminders between network polls, and sub-minute kickoffs use `Math.ceil` so 1m alerts fire reliably.
+- Upgraded club monograms to 3-letter broadcast codes with `Text.Fit` sizing, added `mipmap: true` on crests, derived semantic colors from the active Omarchy theme, and added overflow/elide guards for long names across narrow/HiDPI screens.
 
 ## 1.5.1 — 2026-11-24
 

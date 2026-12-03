@@ -59,11 +59,17 @@ Item {
 
     PlainText {
       anchors.centerIn: parent
+      width: Math.max(0, parent.width - 2)
       text: root.monogramText
       color: root.foreground
       font.family: Style.font.family
-      font.pixelSize: Math.max(9, Math.round(root.crestSize * (root.monogramText.length > 2 ? 0.34 : 0.42)))
+      font.pixelSize: Math.max(7, Math.round(root.crestSize * (root.monogramText.length > 2 ? 0.34 : 0.42)))
       font.bold: true
+      fontSizeMode: Text.Fit
+      minimumPixelSize: 6
+      horizontalAlignment: Text.AlignHCenter
+      maximumLineCount: 1
+      elide: Text.ElideNone
     }
   }
 
@@ -76,9 +82,10 @@ Item {
     asynchronous: true
     cache: true
     smooth: true
+    mipmap: true
     // Decode at display resolution — provider PNGs are up to 500px wide and
     // rendering them at ~20px otherwise wastes ~20x memory per crest
-    sourceSize: Qt.size(root.crestSize * 2, root.crestSize * 2)
+    sourceSize: Qt.size(Math.max(16, Math.round(root.crestSize * 2)), Math.max(16, Math.round(root.crestSize * 2)))
     visible: localImg.status === Image.Ready
     opacity: localImg.status === Image.Ready ? 1.0 : 0.0
     Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }

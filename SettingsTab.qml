@@ -718,6 +718,14 @@ Column {
           onClicked: controller.copyDiagnosticInfo()
         }
       }
+      PlainText {
+        width: parent.width
+        text: "Shortcuts: / filter · 1–3 tabs · R refresh · S spoiler · H Matchday HUD"
+        color: theme.mutedColor(root.fgColor, 0.5)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
     }
   }
 }

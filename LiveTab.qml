@@ -67,8 +67,8 @@ Column {
       PlainText {
         anchors.horizontalCenter: parent.horizontalCenter
         text: (controller.hasData || controller.fetchedOnce)
-          ? "No live events in progress right now for " + controller.activeSportMeta.label + "."
-          : "Load " + controller.activeSportMeta.label + " schedule to see live scores."
+          ? "No live " + controller.activeSportMeta.label + " events right now."
+          : "Refresh to load live " + controller.activeSportMeta.label + " scores."
         color: theme.mutedColor(root.fgColor, 0.65)
         font.family: Style.font.family
         font.pixelSize: Style.font.body

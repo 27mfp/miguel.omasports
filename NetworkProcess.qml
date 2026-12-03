@@ -11,7 +11,8 @@ SecureProcess {
   property bool started: false
   property int processGeneration: 0
   property int serial: 0
-  property string pendingOutput: ""
+  property var pendingChunks: []
+  property bool hasNonWhitespace: false
   property bool outputReady: false
   property int maxOutputBytes: 4 * 1024 * 1024
   property int timeoutMs: 20000
@@ -20,6 +21,12 @@ SecureProcess {
 
   signal output(string text)
   signal failed()
+
+  function resetOutputBuffer() {
+    root.pendingChunks = []
+    root.hasNonWhitespace = false
+    root.outputReady = false
+  }
 
   property Timer watchdog: Timer {
     interval: root.timeoutMs
@@ -40,18 +47,16 @@ SecureProcess {
 
     onTriggered: {
       if (expectedGeneration !== root.processGeneration || root.handled || root.running) return
-      if (root.outputReady && root.pendingOutput.trim()) {
-        var payload = root.pendingOutput
-        root.pendingOutput = ""
-        root.outputReady = false
+      if (root.outputReady && root.hasNonWhitespace) {
+        var payload = root.pendingChunks.join("")
+        root.resetOutputBuffer()
         // Emit before marking handled so existing resolvers can atomically gate
         // and update their per-request state in the callback.
         root.output(payload)
         root.handled = true
         return
       }
-      root.pendingOutput = ""
-      root.outputReady = false
+      root.resetOutputBuffer()
       root.failed()
       root.handled = true
     }
@@ -64,18 +69,19 @@ SecureProcess {
     onRead: function(data) {
       if (root.handled || root.discardOutput) return
       var chunk = String(data || "")
+      if (chunk.length === 0) return
       // UTF-16 length is a conservative upper bound for the UTF-8 payloads the
       // providers return; the producer enforces the exact byte ceiling too.
       var nextBytes = root.outputBytes + chunk.length * 2
       if (nextBytes > root.maxOutputBytes * 2) {
         root.discardOutput = true
-        root.pendingOutput = ""
-        root.outputReady = false
+        root.resetOutputBuffer()
         root.hardStop()
         return
       }
       root.outputBytes = nextBytes
-      root.pendingOutput += chunk
+      root.pendingChunks.push(chunk)
+      if (!root.hasNonWhitespace && /\S/.test(chunk)) root.hasNonWhitespace = true
       root.outputReady = true
     }
   }
@@ -83,8 +89,7 @@ SecureProcess {
   onRunningChanged: {
     if (root.running) {
       root.completionTimer.stop()
-      root.pendingOutput = ""
-      root.outputReady = false
+      root.resetOutputBuffer()
       root.outputBytes = 0
       root.discardOutput = false
       root.started = true
@@ -96,8 +101,7 @@ SecureProcess {
     if (!root.started) return
     root.started = false
     if (root.discardOutput) {
-      root.pendingOutput = ""
-      root.outputReady = false
+      root.resetOutputBuffer()
     }
     // stdout may close just before or just after Process.running changes
     // depending on the provider and Qt event ordering. Defer completion one

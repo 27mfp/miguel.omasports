@@ -342,14 +342,16 @@ Item {
             width: parent.width
             spacing: Style.space(10)
 
-            PlainText {
-              text: (root.match && root.match.countryFlag) ? root.match.countryFlag : "🏎"
-              font.pixelSize: Style.font.display
+            FlagBadge {
+              id: f1HeroFlag
+              flag: (root.match && root.match.countryFlag) ? root.match.countryFlag : ""
+              flagWidth: Style.space(34)
+              foreground: root.fgColor
               anchors.verticalCenter: parent.verticalCenter
             }
 
             Column {
-              width: parent.width - Style.space(46)
+              width: Math.max(0, parent.width - f1HeroFlag.width - Style.space(10))
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(2)
 
@@ -395,29 +397,24 @@ Item {
               Row {
                 width: parent.width
                 spacing: Style.space(6)
+                clip: true
 
                 PlainText {
+                  id: winnerTrophyIcon
                   text: "🏆"
                   font.pixelSize: Style.font.body
                   anchors.verticalCenter: parent.verticalCenter
                 }
 
                 PlainText {
+                  width: Math.max(0, parent.width - winnerTrophyIcon.implicitWidth - Style.space(6))
                   text: "RACE WINNER: " + (root.match && root.match.winner ? root.match.winner.driverName.toUpperCase() : "")
+                    + (root.match && root.match.winner && root.match.winner.constructorName ? (" · " + root.match.winner.constructorName) : "")
                   color: Commons.Color.accent
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   font.bold: true
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                PlainText {
-                  visible: Boolean(root.match && root.match.winner && root.match.winner.constructorName)
-                  text: "· " + (root.match && root.match.winner ? root.match.winner.constructorName : "")
-                  color: theme.mutedColor(root.fgColor, 0.75)
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
+                  elide: Text.ElideRight
                   anchors.verticalCenter: parent.verticalCenter
                 }
               }
@@ -963,11 +960,13 @@ Item {
                 Row {
                   spacing: Style.space(4)
                   PlainText {
+                    width: Math.min(implicitWidth, Style.space(120))
                     text: modelData.player || ""
                     color: root.fgColor
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     font.bold: true
+                    elide: Text.ElideRight
                   }
                   PlainText {
                     text: modelData.displayValue || ""

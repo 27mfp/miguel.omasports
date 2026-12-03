@@ -77,14 +77,18 @@ test("prefers abbreviation up to 3 chars uppercase", () => {
   assert.equal(Model.monogramText("gsw", "Golden State Warriors"), "GSW")
   assert.equal(Model.monogramText("ARSENAL", "Arsenal"), "ARS")
 })
-test("falls back to initials for multi-word club names", () => {
-  assert.equal(Model.monogramText("", "Real Madrid"), "RM")
-  assert.equal(Model.monogramText("", "FC Porto"), "FP")
-  assert.equal(Model.monogramText("", "Sporting CP"), "SC")
+test("derives broadcast-style 3-letter codes for multi-word club names", () => {
+  assert.equal(Model.monogramText("", "Real Madrid"), "RMA")
+  assert.equal(Model.monogramText("", "FC Porto"), "FCP")
+  assert.equal(Model.monogramText("", "Sporting CP"), "SCP")
+  assert.equal(Model.monogramText("", "SC Braga"), "SCB")
+  assert.equal(Model.monogramText("", "Vitória SC"), "VSC")
+  assert.equal(Model.monogramText("", "Paris Saint Germain"), "PSG")
 })
-test("falls back to first 2 letters for single-word names or question mark if empty", () => {
-  assert.equal(Model.monogramText("", "Benfica"), "BE")
-  assert.equal(Model.monogramText("", "Arsenal"), "AR")
+test("falls back to first 3 letters for single-word names or question mark if empty", () => {
+  assert.equal(Model.monogramText("", "Benfica"), "BEN")
+  assert.equal(Model.monogramText("", "Arsenal"), "ARS")
+  assert.equal(Model.monogramText("", "Famalicão"), "FAM")
   assert.equal(Model.monogramText("", ""), "?")
   assert.equal(Model.monogramText(null, undefined), "?")
 })

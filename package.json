@@ -22,6 +22,7 @@
     "test:panel": "node tests/panel-logic.test.mjs",
     "test:offline": "node tests/offline.mjs",
     "test:security": "node tests/security-hardening.mjs",
+    "test:marketplace": "node .github/marketplace/check-local.mjs",
     "test:visual": "node tests/ui-session.mjs -- node tests/visual.mjs --sport=all --tab=all",
     "test:visual:scale1": "node tests/ui-session.mjs -- node tests/visual.mjs --sport=mlb --tab=fixtures --scale=1",
     "test:visual:scale1.5": "node tests/ui-session.mjs -- node tests/visual.mjs --sport=mlb --tab=fixtures --scale=1.5",

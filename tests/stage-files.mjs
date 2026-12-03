@@ -5,7 +5,7 @@ import { readdirSync } from "node:fs"
 import { join } from "node:path"
 
 const SKIP_DIRS = new Set([".git", "tests", "docs", ".github", "test-artifacts", "node_modules", "__pycache__", ".cache"])
-const RUNTIME_RE = /\.(qml|js|py)$/
+const RUNTIME_RE = /\.(qml|js|py|svg)$/
 
 export function listRuntimeFiles(root) {
   const files = []

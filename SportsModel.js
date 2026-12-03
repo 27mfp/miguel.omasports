@@ -81,6 +81,7 @@ function teamLiveStateForTeams() { return Matches.teamLiveStateForTeams.apply(nu
 function matchLiveStateForTeams() { return Matches.matchLiveStateForTeams.apply(null, arguments) }
 function generalMatchOutcome() { return Matches.generalMatchOutcome.apply(null, arguments) }
 function groupMatches() { return Matches.groupMatches.apply(null, arguments) }
+function filterMatchGroups() { return Matches.filterMatchGroups.apply(null, arguments) }
 function formatMatchDate() { return Matches.formatMatchDate.apply(null, arguments) }
 function matchStatusText() { return Matches.matchStatusText.apply(null, arguments) }
 function resetLiveClockCache() { return Matches.resetLiveClockCache.apply(null, arguments) }

@@ -30,7 +30,7 @@ export const exported = [
   "parseEspnBroadcast", "parseEspnGameLeaders", "parseEspnNews",
   "parseFotmobEvents", "parseFotmobForm", "parseFotmobStats",
   "parseF1Podium", "parseF1Pole", "formatLiveClock", "cleanLiveTime", "resetLiveClockCache",
-  "reconcileMatchDetails", "extractPageProps"
+  "reconcileMatchDetails", "extractPageProps", "filterMatchGroups", "escapeNotificationMarkup"
 ]
 
 export const Model = await loadModel(exported)

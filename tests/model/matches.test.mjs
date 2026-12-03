@@ -179,6 +179,71 @@ test("liveMatches excludes matches past wall-clock cutoff and respects AET/PEN",
   assert.equal(live.length, 1)
   assert.equal(live[0].id, "a1")
 })
+test("filterMatchGroups filters by team, short name, league, or round", () => {
+  const groups = [
+    {
+      key: "live",
+      label: "Live now",
+      matches: [
+        { id: "1", leagueName: "Primeira Liga", round: "Round 12", home: { name: "Benfica", shortName: "BEN" }, away: { name: "Sporting CP", shortName: "SPO" } },
+        { id: "2", leagueName: "Premier League", round: "Matchweek 14", home: { name: "Arsenal", shortName: "ARS" }, away: { name: "Chelsea", shortName: "CHE" } }
+      ]
+    },
+    {
+      key: "upcoming",
+      label: "Upcoming",
+      matches: [
+        { id: "3", leagueName: "Champions League", round: "Quarter-final", home: { name: "Real Madrid", shortName: "RMA" }, away: { name: "Bayern Munich", shortName: "BAY" } }
+      ]
+    }
+  ]
+  assert.equal(Model.filterMatchGroups(groups, "").length, 2)
+  const byTeam = Model.filterMatchGroups(groups, "benfica")
+  assert.equal(byTeam.length, 1)
+  assert.equal(byTeam[0].matches.length, 1)
+  assert.equal(byTeam[0].matches[0].id, "1")
+
+  const byLeague = Model.filterMatchGroups(groups, "champions")
+  assert.equal(byLeague.length, 1)
+  assert.equal(byLeague[0].key, "upcoming")
+  assert.equal(byLeague[0].matches[0].id, "3")
+
+  const byRound = Model.filterMatchGroups(groups, "matchweek 14")
+  assert.equal(byRound.length, 1)
+  assert.equal(byRound[0].matches[0].id, "2")
+
+  assert.deepEqual(Model.filterMatchGroups(groups, "nonexistent"), [])
+})
+
+test("handles extreme long-text and special-character match edge cases safely", () => {
+  const longMatch = {
+    id: "edge-long-1",
+    sport: "football",
+    status: "live",
+    homeScore: 4,
+    awayScore: 3,
+    scoreText: "4–3",
+    liveTime: "90+7'",
+    leagueName: "UEFA Europa Conference League — Qualification Play-off Round (2nd Leg)",
+    round: "Qualification Play-off Round 2nd Leg",
+    home: { id: "9001", name: "Borussia Mönchengladbach <FC> & Friends", shortName: "Mönchengladbach" },
+    away: { id: "9002", name: "Wolverhampton Wanderers International Athletic Club", shortName: "Wolves" }
+  }
+  assert.equal(Model.monogramText("", longMatch.home.name).length, 3)
+  assert.equal(Model.monogramText("", longMatch.away.name).length, 3)
+  const grouped = Model.groupMatches([longMatch])
+  assert.equal(Model.filterMatchGroups(grouped, "mönchengladbach").length, 1)
+  assert.equal(Model.filterMatchGroups(grouped, "play-off").length, 1)
+  const escaped = Model.escapeNotificationMarkup(longMatch.home.name)
+  assert.ok(!escaped.includes("<FC>"))
+  assert.ok(escaped.includes("&lt;FC&gt;") && escaped.includes("&amp;"))
+  const diff = Model.diffMatchNotifications([longMatch], {
+    "edge-long-1": { homeScore: 3, awayScore: 3, status: "live", seenAt: Date.now() - 10000 }
+  }, { activeSport: "football", favoriteIds: ["9001"], nowMs: Date.now() })
+  assert.equal(diff.notifications.length, 1)
+  assert.equal(diff.notifications[0].kind, "score")
+})
+
 test("extractPageProps supports both HTML Next.js scripts and direct JSON", () => {
   const html = '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"details":{"name":"EPL"}}}}</script>'
   assert.equal(Model.extractPageProps(html).details.name, "EPL")
