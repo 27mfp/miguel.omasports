@@ -1,6 +1,6 @@
 {
   "name": "miguel.omasports",
-  "version": "1.5.1",
+  "version": "2.0.0",
   "private": true,
   "description": "OmaSports Omarchy bar plugin development scripts (no runtime dependencies).",
   "type": "module",
@@ -21,6 +21,7 @@
     "test:model:notifications": "node tests/model/notifications.test.mjs",
     "test:panel": "node tests/panel-logic.test.mjs",
     "test:offline": "node tests/offline.mjs",
+    "test:worker": "node tests/worker.test.mjs",
     "test:security": "node tests/security-hardening.mjs",
     "test:marketplace": "node .github/marketplace/check-local.mjs",
     "test:visual": "node tests/ui-session.mjs -- node tests/visual.mjs --sport=all --tab=all",
@@ -30,7 +31,7 @@
     "test:interaction": "node tests/ui-session.mjs -- node tests/interaction.mjs",
     "test:live": "node tests/live.mjs all",
     "fixtures": "node tests/capture-fixtures.mjs",
-    "lint:python": "ruff check secure_io.py tests/security-helper.py tests/diff.py tests/crop.py",
-    "typecheck:python": "mypy secure_io.py tests/security-helper.py tests/diff.py tests/crop.py"
+    "lint:python": "ruff check secure_io.py worker/*.py worker/providers/*.py tests/security-helper.py tests/diff.py tests/crop.py",
+    "typecheck:python": "mypy secure_io.py worker/*.py worker/providers/*.py tests/security-helper.py tests/diff.py tests/crop.py"
   }
 }

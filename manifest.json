@@ -2,19 +2,18 @@
   "schemaVersion": 1,
   "id": "miguel.omasports",
   "name": "OmaSports",
-  "version": "1.5.1",
+  "version": "2.0.0",
   "author": "Miguel",
   "license": "MIT",
-  "description": "All-in-one live sports tracker (Football, NBA, F1, NFL, MLB, NHL) on your Omarchy bar.",
-  "kinds": ["service", "bar-widget", "overlay"],
+  "description": "Broadcast command center for live Football, F1, NBA, NFL, MLB, and NHL scores on your Omarchy bar.",
+  "kinds": ["service", "bar-widget"],
   "entryPoints": {
     "service": "Service.qml",
-    "barWidget": "BarWidget.qml",
-    "overlay": "Overlay.qml"
+    "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "OmaSports",
-    "description": "Track live scores, team fixtures, and league standings across Football, NBA, F1, NFL, MLB, and NHL.",
+    "description": "Track live scores, pitch momentum, MLB diamonds, NFL drive bars, F1 circuits, and standings across six sports.",
     "category": "Sports",
     "aliases": [
       "sports",
@@ -28,7 +27,8 @@
       "mlb",
       "nhl",
       "scores",
-      "live"
+      "live",
+      "matchday"
     ],
     "allowMultiple": false,
     "defaultSection": "centerEnd",
@@ -37,21 +37,21 @@
         "key": "showBarTicker",
         "type": "boolean",
         "label": "Show live score ticker on bar",
-        "description": "Displays the live score of your favorite team directly on the status bar (e.g. ⚽ BEN 2-1 SPO 74'). Enabled by default.",
+        "description": "Displays the live score of your followed team or driver directly on the status bar.",
         "defaultValue": true
       },
       {
         "key": "backgroundUpdates",
         "type": "boolean",
         "label": "Update in background",
-        "description": "Fetch scores, details, news and crests while the panel is closed. When disabled, alerts update only while the panel is open. Enabled by default.",
+        "description": "Keep live scores, alerts, and the Matchday HUD updated while the panel is closed.",
         "defaultValue": true
       },
       {
         "key": "panelPosition",
         "type": "enum",
         "label": "Panel position",
-        "description": "Where to render the sports panel relative to the bar icon. 'auto' centers if the icon is in the middle of the bar, or aligns below the icon if placed on the sides.",
+        "description": "Where to anchor the sports panel relative to the bar widget.",
         "options": ["auto", "icon", "center"],
         "defaultValue": "auto"
       },
@@ -59,16 +59,37 @@
         "key": "autoShowHudOnLive",
         "type": "boolean",
         "label": "Auto-show Matchday HUD",
-        "description": "Automatically show the floating Matchday HUD when a followed team is playing live.",
+        "description": "Automatically show the floating Matchday HUD when a followed team or driver is live.",
         "defaultValue": false
       },
       {
         "key": "hudPosition",
         "type": "enum",
         "label": "Matchday HUD position",
-        "description": "Corner or edge where the optional Matchday HUD floats on screen.",
+        "description": "Corner or edge where the floating Matchday HUD sits on screen.",
         "options": ["top-right", "bottom-right", "top-center"],
         "defaultValue": "top-right"
+      },
+      {
+        "key": "spoilerWindowHours",
+        "type": "number",
+        "label": "Smart spoiler window (hours)",
+        "description": "Automatically hide scores for matches started within the last N hours (0 = manual anti-spoiler toggle only).",
+        "defaultValue": 0
+      },
+      {
+        "key": "reduceMotion",
+        "type": "boolean",
+        "label": "Reduce motion",
+        "description": "Disable live dot pulses and transition animations (also honors Hyprland animations toggle).",
+        "defaultValue": false
+      },
+      {
+        "key": "openf1TokenEnabled",
+        "type": "boolean",
+        "label": "Enable BYO OpenF1 token",
+        "description": "Optional: send a user-provided OpenF1 bearer token for live stint telemetry (off by default; post-session stints are free).",
+        "defaultValue": false
       }
     ]
   }

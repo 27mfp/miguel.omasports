@@ -1,0 +1,23 @@
+{
+  "version": "1.5.1",
+  "measured_at": "2026-12-07T02:51:50Z",
+  "python_version": "Python 3.14.8",
+  "panel_qml_loc": 3222,
+  "root_qml_total_loc": 10087,
+  "cached_crest_count": 151,
+  "cached_crest_bytes": 6180448,
+  "secure_io_state_read_cold_ms": {
+    "runs": 7,
+    "median_ms": 101.72,
+    "min_ms": 87.64,
+    "max_ms": 133.28
+  },
+  "secure_io_cache_scan_ms": {
+    "runs": 5,
+    "median_ms": 121.98,
+    "min_ms": 108.38,
+    "max_ms": 168.5
+  },
+  "npm_test_quick_wall_ms": 1787.4,
+  "npm_test_quick_exit_code": 0
+}

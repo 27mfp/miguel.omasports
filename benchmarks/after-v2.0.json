@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "measured_at": "2026-12-07T03:19:35Z",
+  "python_version": "Python 3.14.8",
+  "panel_qml_loc": 234,
+  "panel_qml_loc_reduction_ratio": 13.77,
+  "total_qml_files": 26,
+  "total_qml_loc": 5907,
+  "worker_cold_start_ms": 91.34,
+  "worker_ping_ms": {
+    "runs": 15,
+    "median_ms": 0.02,
+    "min_ms": 0.019,
+    "max_ms": 0.086
+  },
+  "worker_state_read_ms": {
+    "runs": 10,
+    "median_ms": 0.112,
+    "min_ms": 0.1,
+    "max_ms": 0.503
+  },
+  "worker_cache_scan_warm_ms": {
+    "runs": 10,
+    "median_ms": 1.1,
+    "min_ms": 0.94,
+    "max_ms": 1.266
+  },
+  "worker_snapshot_get_ms": {
+    "runs": 10,
+    "median_ms": 0.031,
+    "min_ms": 0.024,
+    "max_ms": 0.088
+  },
+  "worker_stdin_eof_exit_ms": 13.37,
+  "npm_test_quick_wall_ms": 1968.3,
+  "npm_test_quick_exit_code": 0,
+  "comparison_vs_v1_5": {
+    "state_read_speedup_x": 910.2,
+    "cache_scan_speedup_x": 110.9,
+    "per_request_local_overhead_speedup_x": 10238.6,
+    "steady_state_spawns_per_min": 0
+  }
+}

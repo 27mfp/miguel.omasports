@@ -177,11 +177,14 @@ function mockFootballTable() {
   for (var i = 0; i < teams.length; i++) {
     var t = teams[i]
     var zone = i < 3 ? "europe" : (i === teams.length - 1 ? "relegation" : "")
+    var w = Math.max(1, 6 - Math.floor(i / 2))
+    var d = 2
+    var l = 10 - w - d
     rows.push({
       pos: String(i + 1), id: t[0], name: t[1], shortName: t[1],
       logo: "https://images.fotmob.com/image_resources/logo/teamlogo/" + t[0] + ".png",
-      played: 10 + i, wins: 6, draws: 2, losses: 2,
-      gd: t[2] * 5, pts: 20 - i, zone: zone
+      played: 10, wins: w, draws: d, losses: l,
+      gd: t[2] * 5, pts: w * 3 + d, zone: zone
     })
   }
   return rows

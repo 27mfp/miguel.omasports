@@ -30,9 +30,9 @@ const steps = [
     cmd: "node tests/panel-logic.test.mjs"
   },
   {
-    name: "ESPN Request Sequencing",
-    file: "tests/espn-sequence.mjs",
-    cmd: "node tests/espn-sequence.mjs"
+    name: "Persistent Worker & Rich Providers",
+    file: "tests/worker.test.mjs",
+    cmd: "node tests/worker.test.mjs"
   },
   {
     name: "Offline Provider Goldens",

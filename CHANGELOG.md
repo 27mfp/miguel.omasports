@@ -1,22 +1,24 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 — 2026-12-07
 
 ### Added
 
-- `Marketplace` CI workflow that runs the Omarchy plugin marketplace's update validation and security baseline on every push, pull request and `v*` tag. Any finding, or a capability not listed in `.github/marketplace/allowed-capabilities.json` (currently none), fails the check.
-- Optional **Matchday HUD** (`Overlay.qml` + `Service.qml` + `ServiceBridge.js`) floating scoreboard for your followed live match, with anti-spoiler support, click-to-open, configurable position (`hudPosition`) and `autoShowHudOnLive` setting (`H` shortcut or header button).
-- Keyboard quick filter (`/` to filter matches by team, league or round; `Esc` to clear) and `1`–`3` tab shortcuts.
-- Shared 16-unit `Canvas` vector `ActionIcon.qml` component and `barWidget.aliases` in `manifest.json` for better marketplace/bar search discovery.
-- Bundled offline 4:3 country SVG flags (`assets/flags/*.svg`, MIT-licensed `lipis/flag-icons`) via `FlagBadge.qml` with themed ISO-2 pill fallbacks and `THIRD_PARTY_NOTICES.md`.
-- Local marketplace validation & security baseline runner (`npm run test:marketplace` via `.github/marketplace/check-local.mjs`).
+- **Persistent Stdlib NDJSON Worker & SQLite WAL (`worker/`):** Replaced per-request Python double-forking with a single persistent `python3 -I -S` daemon (`worker/omasports_worker.py`) featuring 3-layer orphan protection (`PR_SET_PDEATHSIG` + `stdin` EOF exit + `shutdown` op), keep-alive `http.client.HTTPSConnection` pooling (`worker/http_pool.py`), and a SQLite WAL cache (`worker/cache.py`) for sub-millisecond SWR sport switches (`0.03 ms`) and indexed crest scanning (`1.1 ms` for 151 cached PNGs).
+- **Rich Already-Fetched Provider Data (`worker/providers/{fotmob,espn,f1}.py`):**
+  - FotMob lazy match details now expose `lineup`, `momentum`, `shotmap` (x/y + xG + goals), `stats` (All / 1H / 2H), and `hasPendingVAR`.
+  - ESPN parallel 5-day slate fetching now exposes MLB `situation` (occupied bases, B-S-O, pitcher/batter, win probability) and NFL `situation` (down/distance, yardLine, Red Zone, timeouts, win probability).
+  - 3-layer Formula 1 provider combining free live ESPN F1 scoreboard (5 sessions with real `pre|in|post` state, live lap counter, P1–P22 running order), Jolpica season calendar/standings/winners, and free post-session OpenF1 tire stints (`S/M/H/I/W`) with optional opt-in BYO token.
+- **Unified `★ Matchday` Feed & Command Palette:** Aggregate followed teams and drivers across all 6 sports in `views/MatchdayView.qml`, plus fuzzy cross-sport search/pin/export via `components/CommandPalette.qml` (`/` or IPC `palette`).
+- **Sport-Native GPU Visual Components (`Shape.CurveRenderer`):** `components/PitchStage.qml`, `components/DiamondWidget.qml`, `components/DriveBar.qml`, `components/CircuitMap.qml`, `components/VectorIcon.qml`, `assets/SportsAtlas.js` (24+ F1 circuits, monochrome sport/UI icons, F1 constructor liveries), and `assets/FlagPaths.js` (4:3 geometric GPU flags).
+- **Heraldic Shield Fallbacks & Multi-Surface Polish:** Upgraded `TeamCrest.qml` with GPU Heraldic Shields tinted in club colors, added vertical-bar stacked 2-line score pills in `BarWidget.qml`, Smart Time-Window Spoiler Vault (`spoilerWindowHours`), `reduceMotion` gating, and atomic RFC 5545 `.ics` calendar export with strict CRLF sanitization.
+- **Local Marketplace Validator & Worker Test Suite:** Added `tests/worker.test.mjs`, `benchmarks/baseline-v1.5.json`, `benchmarks/after-v2.0.json`, and `npm run test:marketplace` (`0 findings, 0 capabilities`).
 
-### Fixed & Improved
+### Changed & Fixed
 
-- Replaced backtracking regexes in `model/providers/fotmob.js` with a bounded (4 MiB), single-pass linear HTML scanner (`extractNextDataJson`) to guarantee O(n) worst-case execution on the shell thread.
-- Eliminated duplicate HTML/JSON parsing of FotMob responses in `controllers/PanelDetails.js` and `Panel.qml`, removed quadratic stdout string concatenation in `NetworkProcess.qml`, and optimized match filtering/time sorting (`O(N)` date parsing) and standings zone lookups.
-- Fixed notification reliability: detail-page score updates now sync numeric `homeScore`/`awayScore` for immediate goal alerts, `clockTicker` evaluates 15-minute kickoff reminders between network polls, and sub-minute kickoffs use `Math.ceil` so 1m alerts fire reliably.
-- Upgraded club monograms to 3-letter broadcast codes with `Text.Fit` sizing, added `mipmap: true` on crests, derived semantic colors from the active Omarchy theme, and added overflow/elide guards for long names across narrow/HiDPI screens.
+- **Fixed Omarchy 4.5 `shell summon` Compatibility:** Narrowed `manifest.json` to `"kinds": ["service", "bar-widget"]` only; the singleton `Service.qml` lazily hosts `components/MatchdayHud.qml` and `components/CommandPalette.qml`, and `BarWidget.qml` is now stateless per monitor (`shell.serviceFor("miguel.omasports")`).
+- **Dismantled Monolithic `Panel.qml`:** Reduced `Panel.qml` from 3,222 lines to 234 lines using `KeyboardPanel` lazy `content: Component`, modular `views/` (`PanelHeader`, `MatchdayView`, `FixturesView`, `LiveView`, `StandingsView`, `SettingsView`), virtualized `ListView`s, deduplicated Hero Stage (no duplicate live match cards), proportional `GridLayout` standings (zero clipping at `1.5×` scale), local `LiveClockPill` pulse timers, and a pinned 24px Vim keyboard footer.
+- **Removed Legacy v1.5 Surfaces & Mock Storyline Bug:** Removed superseded root tab/overlay files (`Overlay.qml`, `ServiceBridge.js`, `ActionIcon.qml`, `*Tab.qml`), eliminated all color emojis from UI chrome, and fixed the deterministic mock storyline so live match events stay chronologically consistent with the match clock.
 
 ## 1.5.1 — 2026-11-24
 

@@ -24,8 +24,8 @@ jobs:
       - name: Panel policy & diagnostics
         run: node tests/panel-logic.test.mjs
 
-      - name: ESPN request sequencing
-        run: node tests/espn-sequence.mjs
+      - name: Persistent worker & rich providers
+        run: node tests/worker.test.mjs
 
       - name: Offline regression (frozen fixtures vs goldens)
         run: node tests/offline.mjs
@@ -54,10 +54,17 @@ jobs:
       - name: Burn-In & Memory Stability
         run: node tests/burnin.mjs
 
+      - name: Marketplace security baseline (pinned local check)
+        run: node .github/marketplace/check-local.mjs
+
       - name: JavaScript syntax check
         run: |
-          for file in tests/*.mjs; do
+          set -euo pipefail
+          for file in tests/*.mjs tests/model/*.mjs; do
             node --check "$file"
+          done
+          for file in stores/*.js assets/*.js; do
+            sed '1s/^\.pragma library//' "$file" | node --check
           done
 
   python-checks:
@@ -73,50 +80,52 @@ jobs:
         run: python -m pip install --disable-pip-version-check ruff mypy pillow
 
       - name: Ruff
-        run: ruff check secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
+        run: ruff check secure_io.py worker tests/security-helper.py tests/diff.py tests/crop.py
 
       - name: Mypy
-        run: mypy secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
+        run: mypy
 
       - name: Python syntax check
-        run: python -m py_compile secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
+        run: python -m py_compile secure_io.py worker/*.py worker/providers/*.py tests/security-helper.py tests/diff.py tests/crop.py
 
   qml-syntax:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install qmllint
+      - name: Install qmllint & QtQuick modules
         run: |
           sudo apt-get update
-          sudo apt-get install -y qt6-declarative-dev qml6-module-qtquick
+          sudo apt-get install -y qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-shapes qml6-module-qtquick-layouts
 
-      - name: QML syntax check
+      - name: QML syntax check (qmllint + qmlformat)
         run: |
           set -euo pipefail
           LINT=$(command -v qmllint6 || command -v qmllint || echo /usr/lib/qt6/bin/qmllint)
           out_file=$(mktemp)
           set +e
-          # .qmllint.ini disables Quickshell-specific false positives while
-          # keeping syntax/unresolved-type diagnostics actionable.
-          "$LINT" ./*.qml >"$out_file" 2>&1
+          "$LINT" ./*.qml ./views/*.qml ./components/*.qml >"$out_file" 2>&1
           set -e
           cat "$out_file"
-          # qmllint on ubuntu-latest exits non-zero for unresolved qs.*
-          # imports (Quickshell types are not on the CI import path). Ignore
-          # the exit code and fail only on real syntax errors: a leading
-          # "Error:" line, or "Syntax error [syntax]" (two-root documents,
-          # etc. are reported as warnings in some qmllint versions).
           if grep -qE '^Error([: ]|$)|Syntax error \[syntax\]' "$out_file"; then
             echo "::error::qmllint reported syntax errors"
             exit 1
+          fi
+          FMT=$(command -v qmlformat6 || command -v qmlformat || echo /usr/lib/qt6/bin/qmlformat)
+          if [ -x "$FMT" ]; then
+            for f in ./*.qml ./views/*.qml ./components/*.qml; do
+              "$FMT" "$f" >/dev/null
+            done
+          fi
+          if command -v omarchy-plugin-validate >/dev/null 2>&1; then
+            omarchy-plugin-validate "$PWD"
           fi
           echo "QML syntax check passed (unresolved qs.* imports are environment warnings)"
 
       - name: Guard against dead self-recursive functions
         run: |
           set -e
-          if grep -nE 'function theme\.mutedColor\(c, a\) \{[[:space:]]*return theme\.mutedColor' *.qml; then
+          if grep -nE 'function theme\.mutedColor\(c, a\) \{[[:space:]]*return theme\.mutedColor' *.qml views/*.qml components/*.qml; then
             echo "::error::dead self-recursive theme.mutedColor declarations found"
             exit 1
           fi

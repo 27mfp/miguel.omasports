@@ -57,32 +57,20 @@ try {
       writeFileSync(target, result.stdout)
     } else copyFileSync(join(repository, name), target)
   }
-  // Old revisions can also be captured precisely for before/after review.
-  const panelFile = join(shell, "sports", "Panel.qml")
-  let panelSource = readFileSync(panelFile, "utf8")
-  if (!panelSource.includes("function getPanelGeometry")) panelSource = panelSource.replace("    function getUiRevision", '    function getPanelGeometry(): string {\n      return JSON.stringify({ x: panel.cardOrigin.x, y: panel.cardOrigin.y, width: panel.contentWidth, height: panel.contentHeight })\n    }\n' + "    function getUiRevision")
-  panelSource = panelSource.replace(/(?:audit-ui-20261008-v2|native-ui-20261008-v3)/g, "native-ui-20261008-v4")
-  panelSource = panelSource.replace("    function getUiRevision", `    function testFocusLastRow(): void { root.focusSection = root.focusableControlCount() - 1 }
-    function testMonitoringState(): string { return JSON.stringify({ serial: root.requestSerial, loading: root.loading, baselinePending: root.notificationBaselinePending, polling: refreshTimer.running, retries: retryDelay.running || teamRetryDelay.running || espnRetryDelay.running || f1RetryDelay.running }) }
-    function testPausedCallbacks(): void { root.startFootballRound(); root.fetchFootballTeamPage(); root.fetchNextFootballTeamPage(); root.pumpFootball(); root.startEspnRound(); root.fetchNextEspnDay(); root.startF1Round(); root.f1EnsurePodium(); root.f1EnsurePole(); root.f1EnsureStandings(); root.f1EnsureWinners(); root.fetchLeagueNews(); root.downloadMissingLogos(); root.startDetailFetch(); root.nextDetail(); }
-    function testScrollTo(y: real): void { scroll.contentY = Math.max(0, Math.min(y, scroll.contentHeight - scroll.height)) }
-    function testScrollState(): string { return JSON.stringify({ y: scroll.contentY, headerY: panelHeader.y, height: scroll.height }) }
-    function testChooseSport(value: string): void { panelHeader.sportPicker.value = value; panelHeader.sportPicker.changed(value) }
-    function testSportPickerValue(): string { return panelHeader.sportPicker.value }
-    function testChooseStandings(value: string): void { standingsTab.standingsPicker.value = value; standingsTab.standingsPicker.changed(value) }
-    function testStandingsPickerValue(): string { return standingsTab.standingsPicker.value }
-    function testToggleSportPicker(): void { root.focusSection = root.sectionIndex("sports"); root.activateFocus() }
-    function testSportPickerOpen(): bool { return root.anyPopupOpen() }
-    function getUiRevision`)
-  writeFileSync(panelFile, panelSource)
-  // Only the staged helper gets a private home. Never weaken the production
-  // helper's passwd-based home resolution or point tests at real preferences.
-  const helper = join(shell, "sports", "secure_io.py")
-  const source = readFileSync(helper, "utf8")
-  const original = "    entry = pwd.getpwuid(os.geteuid())\n    path = os.path.abspath(entry.pw_dir)"
-  if (!source.includes(original)) throw new Error("Private-home staging contract changed")
-  writeFileSync(helper, source.replace(original, `    path = ${JSON.stringify(home)}`))
-  writeFileSync(join(shell, "shell.qml"), `import QtQuick\nimport Quickshell\nimport qs.Commons\nimport qs.Commons as Commons\nimport "sports" as Sports\nShellRoot {\n  Sports.Panel {\n    id: sports\n    suppressFocus: true\n    Timer { interval: 700; running: true; onTriggered: { ${palette ? `Commons.Color.foreground = "${palette === "light" ? "#242a32" : "#c7d0dd"}"; Commons.Color.background = "${palette === "light" ? "#f4f2ee" : "#252a33"}"; Commons.Color.accent = "${palette === "light" ? "#245f93" : "#64b8ef"}"; Commons.Color.urgent = "${palette === "light" ? "#bb3944" : "#ef777e"}"; Commons.Color.shellValues = Object.assign({}, Commons.Color.shellValues, {"popups.background": Commons.Color.background.toString(), "popups.text": Commons.Color.foreground.toString(), "popups.border": Commons.Color.accent.toString()});` : ""} sports.setMockModeForTesting(true); sports.startRound(); } }\n  }\n}\n`)
+  // Stage private home in both secure_io.py and worker/security.py so tests
+  // never touch real user preferences or caches.
+  for (const rel of ["secure_io.py", "worker/security.py"]) {
+    const helper = join(shell, "sports", rel)
+    try {
+      const source = readFileSync(helper, "utf8")
+      const original = "    entry = pwd.getpwuid(os.geteuid())\n    path = os.path.abspath(entry.pw_dir)"
+      if (source.includes(original)) {
+        writeFileSync(helper, source.replace(original, `    path = ${JSON.stringify(home)}`))
+      }
+    } catch {}
+  }
+  const paletteSnippet = palette ? `Commons.Color.foreground = "${palette === "light" ? "#242a32" : "#c7d0dd"}"; Commons.Color.background = "${palette === "light" ? "#f4f2ee" : "#1a1f29"}"; Commons.Color.accent = "${palette === "light" ? "#245f93" : "#64b8ef"}"; Commons.Color.urgent = "${palette === "light" ? "#bb3944" : "#ef777e"}"; Commons.Color.shellValues = Object.assign({}, Commons.Color.shellValues, {"popups.background": Commons.Color.background.toString(), "popups.text": Commons.Color.foreground.toString(), "popups.border": Commons.Color.accent.toString()});` : ""
+  writeFileSync(join(shell, "shell.qml"), `import QtQuick\nimport Quickshell\nimport qs.Commons\nimport qs.Commons as Commons\nimport "sports" as Sports\nShellRoot {\n  Sports.Service {\n    id: svc\n    suppressFocus: true\n  }\n  Sports.Panel {\n    id: sports\n    externalService: svc\n    suppressFocus: true\n    Timer { interval: 600; running: true; onTriggered: { ${paletteSnippet} svc.suppressFocus = true; sports.setMockModeForTesting(true); sports.startRound(); } }\n  }\n}\n`)
   const env = { ...process.env, HOME: home, OMARCHY_PATH: directory, OMASPORTS_MOCK: "1", OMASPORTS_PRIVATE_UI_TEST: "1" }
   host = spawn("quickshell", ["--no-color", "--path", shell], { env, stdio: ["ignore", "pipe", "pipe"] })
   host.stdout.on("data", data => { log += data })

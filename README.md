@@ -1,7 +1,7 @@
 <div align="center">
   <img src="icon.png" alt="OmaSports icon" width="96" height="96">
   <h1>OmaSports</h1>
-  <p><strong>Live scores, fixtures, and standings for Omarchy.</strong></p>
+  <p><strong>The Broadcast Command Center — live scores, fixtures, and standings for Omarchy.</strong></p>
   <p>
     <a href="https://github.com/basecamp/omarchy">Omarchy</a> ·
     <a href="#install">Install</a> ·
@@ -9,70 +9,65 @@
     <a href="#development">Development</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.5.1-38bdf8" alt="Version 1.5.1">
+    <img src="https://img.shields.io/badge/version-2.0.0-38bdf8" alt="Version 2.0.0">
     <img src="https://img.shields.io/badge/platform-Linux-f59e0b" alt="Linux">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT license"></a>
   </p>
 </div>
 
-![OmaSports football fixtures panel](preview.png)
+![OmaSports v2.0 Broadcast Command Center preview](preview.png)
 
-<p align="center"><sub>Native UI preview captured on an isolated headless display using deterministic demo data.</sub></p>
+<p align="center"><sub>Native v2.0 UI preview captured on an isolated headless Wayland display using deterministic demo data.</sub></p>
 
 ## Overview
 
-OmaSports is a native Omarchy bar plugin for keeping up with the games you follow. Open the panel for a compact score center, or leave the live ticker enabled for a quick update beside the bar icon.
+OmaSports v2.0 is a native Omarchy bar plugin (`kinds: ["service", "bar-widget"]`) built for instant, zero-clutter sports tracking across **Football, Formula 1, NBA, NFL, MLB, and NHL** — with zero accounts, zero API keys, and zero external Python packages.
 
-It supports football, basketball, Formula 1, American football, baseball, and ice hockey without accounts or API keys.
+A single persistent Python stdlib NDJSON worker (`worker/omasports_worker.py`) backed by a local SQLite WAL cache (`~/.cache/omarchy-omasports/cache.sqlite`) powers a singleton `Service.qml`, stateless multi-monitor `BarWidget.qml`, lazy `Panel.qml`, floating `MatchdayHud`, and fuzzy `CommandPalette`.
 
 ## Features
 
-- **Live scores and fixtures** — Browse live games, recent results, upcoming matches, and league news.
-- **Standings** — View football tables, NBA/NHL conferences, NFL conferences and MLB leagues (ordered by playoff seed), and F1 driver or constructor championships.
-- **Follow teams and drivers** — Combine multiple favorites into one schedule and spotlight the next important game.
-- **Anti-spoiler mode** — Hide live and finished scores until you choose to reveal them.
-- **Bar ticker & Matchday HUD** — Show a followed team’s live score beside the bar icon, or pin an optional non-focus-stealing Matchday HUD overlay (`H`) with configurable screen position and auto-show on live games.
-- **Desktop notifications** — Receive kickoff (15m), goal, half-time, and full-time alerts through `notify-send`.
-- **Match detail cards** — See broadcast information, venues, leaders, form, events, possession, and period scores when the provider supplies them.
-- **Keyboard and IPC control** — Filter fixtures with `/`, jump between tabs (`1`–`3`), toggle spoiler/HUD (`S`/`H`), or script the panel with `omarchy-shell`.
-- **Resilient crests & offline SVG flags** — Team crests use a validated local cache with 3-letter broadcast monogram fallbacks, and country flags render from bundled offline MIT-licensed SVGs (`assets/flags/`).
+- **Unified `★ Matchday` Feed** — Aggregate live, today, upcoming, and finished games for all your followed teams and drivers across all six sports in one deduplicated feed.
+- **Sport-Native GPU Visuals (`Shape.CurveRenderer`)** — Zero color emojis anywhere in the UI:
+  - **Football (`PitchStage`)**: 0'–45'–90' timeline ribbon with exact goal/card ticks, amber VAR check banner, `Overview` (All/1H/2H stats & scorers), `Momentum & xG` (mirrored pressure wave + half-pitch xG shotmap), and `Lineup` formation view.
+  - **Formula 1 (`CircuitMap`)**: 24+ vector circuit outlines (`assets/SportsAtlas.js`), live free ESPN F1 P1–P22 running order tower with 3px constructor livery bars, weekend session timetable (`FP1`–`RACE`), and post-session OpenF1 tire strategy stint bars (`S/M/H/I/W`).
+  - **MLB (`DiamondWidget`)**: 82×82 vector baseball diamond with occupied 1st/2nd/3rd base highlights, B-S-O pip rows, pitcher/batter strip, inning linescore, and win-probability tug-of-war bar.
+  - **NFL (`DriveBar`)**: 100-yard field strip with line of scrimmage, 1st-down marker, Red Zone highlight wash, home/away timeout pips, and win probability.
+  - **NBA & NHL**: Quarter/period linescores and top game leaders.
+- **Instant SQLite WAL & Persistent Stdlib Worker** — Zero steady-state subprocess spawns, keep-alive HTTPS connection pooling, sub-millisecond SWR sport switches, and indexed crest cache scanning (`~1.1 ms` for 151 cached PNG crests).
+- **Resilient Heraldic Shields & Vector Flags** — Validated local PNG crest cache with GPU `Shape.CurveRenderer` Heraldic Shield cold-cache fallbacks (`TeamCrest.qml`) and crisp geometric 4:3 vector flags (`assets/FlagPaths.js` + `FlagBadge.qml`).
+- **Multi-Surface & Vertical Bar Support** — Cross-sport rotating bar ticker (`ARS 1-0 CPA · 25'`, `VER P1 L42`, `BOS 4-4 ▲7th`), vertical-bar stacked 2-line score pill, non-focus-stealing floating **Matchday HUD** (`H`) with multi-game carousel, and fuzzy **Command Palette** (`/`).
+- **Smart Time-Window Spoiler Vault & `.ics` Calendar Export** — Manual anti-spoiler shield (`S`) plus configurable time-window auto-hiding (`4h`/`8h`/`12h`/`24h`), per-match reveal, and atomic RFC 5545 `.ics` export.
+- **Proportional Standings & Theme Adaptivity** — `GridLayout` standings tables with left-rail zone stripes, 3px F1 constructor liveries, 5-dot football form strips, tabular numerals (`tnum`), Dark/Light palette adaptivity, and `Style.reduceMotion` support.
 
-### New in 1.5.1
-
-Omarchy 4.5 / Qt 6.12 palette compatibility, literal provider text, broader anti-spoiler coverage and a background-update preference that also stops live polling and retries. See [release verification](docs/release-checklist.md) for the tested scope.
-
-### New in 1.5.0
-
-A native redesign brings a compact sport picker, fixed navigation, clearer scores, flatter match lists, and grouped preferences. The spotlight starts compact, with optional match details. Recent results show a three-game preview with expansion, and fixture controls support keyboard navigation with contextual hints. ESPN refreshes prioritize today's games and cache surrounding dates and standings. Notification cancellation, postponed-game labels, inning updates, and kickoff countdowns also received fixes.
-
-See [the changelog](CHANGELOG.md) for release notes and [RUNNING.md](RUNNING.md) for update instructions.
+See [the changelog](CHANGELOG.md) for full `2.0.0` release notes and [RUNNING.md](RUNNING.md) for local checkout instructions.
 
 ## Supported sports
 
-| Sport | Coverage | Provider |
+| Sport | Coverage | Provider(s) |
 | --- | --- | --- |
-| ⚽ Football / soccer | 100+ leagues and cups, including Premier League, La Liga, Primeira Liga, Serie A, Bundesliga, Champions League, MLS, and Brasileirão | [FotMob](https://www.fotmob.com/) |
-| 🏀 Basketball | NBA teams, fixtures, and Eastern/Western Conference standings | [ESPN](https://www.espn.com/) |
-| 🏎 Formula 1 | Grand Prix calendar, sessions, driver standings, and constructor standings | [Jolpica](https://api.jolpi.ca/ergast/f1/) |
-| 🏈 American football | NFL fixtures and AFC/NFC standings | [ESPN](https://www.espn.com/) |
-| ⚾ Baseball | MLB fixtures and American/National League standings | [ESPN](https://www.espn.com/) |
-| 🏒 Ice hockey | NHL fixtures and Eastern/Western Conference standings | [ESPN](https://www.espn.com/) |
+| Football | 100+ leagues & cups, live timelines, momentum, xG shotmaps, lineups, standings | [FotMob](https://www.fotmob.com/) |
+| Formula 1 | Live running order & sessions, full calendar, driver/constructor standings, post-session tire stints | [ESPN F1](https://www.espn.com/) · [Jolpica](https://api.jolpi.ca/ergast/f1/) · [OpenF1](https://openf1.org/) |
+| NBA | Live games, quarter linescores, leaders, conference standings, news | [ESPN](https://www.espn.com/) |
+| NFL | Live 100-yd drive state, Red Zone, timeouts, win probability, AFC/NFC standings | [ESPN](https://www.espn.com/) |
+| MLB | Live diamond bases, B-S-O count, linescores, win probability, AL/NL standings | [ESPN](https://www.espn.com/) |
+| NHL | Live games, period linescores, Eastern/Western Conference standings | [ESPN](https://www.espn.com/) |
 
-Provider data is public and may change, be rate-limited, or be temporarily unavailable. OmaSports does not require credentials and does not send data to a separate OmaSports service.
+Provider data is public and may change, be rate-limited, or be temporarily unavailable. OmaSports requires no credentials and runs with **0 marketplace capabilities**.
 
 ## Install
 
 ### From GitHub
 
 ```bash
-omarchy plugin add https://github.com/27mfp/miguel.omasports --enable
+omarchy plugin add https://github.com/27mfp/miguel.omasports.git --enable
 ```
 
-The plugin appears in the center section of the Omarchy bar. Open it from the bar icon, then select a sport and the teams or leagues you want to follow.
+The plugin appears in the `centerEnd` section of the Omarchy bar. Open it from the bar icon (or your Omarchy summon binding) and follow your teams or drivers.
 
 ### From a local checkout
 
-Follow [Running OmaSports from source](RUNNING.md#install-the-working-tree-into-the-live-bar) for installation and updates. It covers copied installations, linked development checkouts, validation, and when to restart the shell.
+Follow [Running OmaSports from source](RUNNING.md#install-the-working-tree-into-the-live-bar) for copied or linked development installs and validation.
 
 To remove it:
 
@@ -82,32 +77,28 @@ omarchy plugin remove miguel.omasports
 
 ## Configuration
 
-The panel’s settings screen controls notifications, background polling, anti-spoiler mode, refresh cadence, followed teams, the bar ticker, the spotlight card, and the league news wire. It also has a **Copy** button under Diagnostics for a sanitized support summary (plugin/Qt version, sport/provider, fetch state and cache counts; no favourites, paths, tokens or provider URLs).
+The Settings view controls followed teams/drivers, football leagues, Smart Spoiler Window (`Manual` / `4h` / `8h` / `12h` / `24h`), anti-spoiler shield, bar ticker, background polling, notifications, reduced motion, optional BYO OpenF1 token, and sanitized diagnostics (`Copy diagnostic info`).
 
-With **Update in the background** off, closing the panel stops automatic score, detail, news and crest requests, including retries. Alerts then update only while the panel is open. Reopening establishes a fresh baseline so goals scored while paused are not replayed as new alerts.
+Manifest settings exposed in Omarchy bar configuration:
 
-Anti-spoiler also conceals the bar’s outcome colors, F1 winners and podiums, and recent form for hidden matches. The news wire stays hidden because headlines can reveal results. Crests appear from the validated local cache; unavailable crests use a monogram.
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `showBarTicker` | `boolean` | `true` | Displays the live score of your followed team or driver on the status bar. |
+| `backgroundUpdates` | `boolean` | `true` | Keeps live scores, alerts, and the Matchday HUD updated while the panel is closed. |
+| `panelPosition` | `enum` | `auto` | Panel placement relative to the bar widget (`auto`, `icon`, `center`). |
+| `autoShowHudOnLive` | `boolean` | `false` | Automatically show the floating Matchday HUD when a followed team or driver is live. |
+| `hudPosition` | `enum` | `top-right` | Corner or edge where the Matchday HUD floats (`top-right`, `bottom-right`, `top-center`). |
+| `spoilerWindowHours` | `number` | `0` | Automatically hide scores for matches started within the last N hours (`0` = manual only). |
+| `reduceMotion` | `boolean` | `false` | Disable live dot pulses and transition animations (also honors Hyprland animations toggle). |
+| `openf1TokenEnabled` | `boolean` | `false` | Optional opt-in BYO OpenF1 bearer token for live stint telemetry (post-session stints are free). |
 
-The plugin also exposes these manifest settings:
-
-| Setting | Default | Description |
-| --- | --- | --- |
-| `showBarTicker` | `true` | Show a followed team’s live score in the bar. |
-| `backgroundUpdates` | `true` | Fetch scores, news and crests while closed; when off, alerts update only while open. |
-| `panelPosition` | `auto` | Choose automatic, icon-anchored, or centered panel placement. |
-| `autoShowHudOnLive` | `false` | Automatically show the floating Matchday HUD when a followed team plays live. |
-| `hudPosition` | `top-right` | Screen anchor for the optional Matchday HUD (`top-right`, `bottom-right`, `top-center`). |
-
-Preferences are stored locally at:
-
-```text
-~/.config/omarchy/sports-favorites.json
-```
-
-Team crests are cached locally at:
+Local user files (created atomically with descriptor-relative `openat` + `O_NOFOLLOW`):
 
 ```text
-~/.cache/omarchy-omasports/logos/
+~/.config/omarchy/sports-favorites.json     # user preferences & followed teams
+~/.cache/omarchy-omasports/cache.sqlite     # SQLite WAL snapshot & crest index
+~/.cache/omarchy-omasports/logos/           # validated PNG team crests
+~/.cache/omarchy-omasports/exports/         # exported RFC 5545 .ics calendar files
 ```
 
 ## Keyboard and IPC
@@ -116,76 +107,66 @@ Inside the panel:
 
 | Key | Action |
 | --- | --- |
-| `/` | Filter fixtures by team, league, or round (`Esc` to clear) |
-| `1` / `2` / `3` | Switch to Fixtures, Live, or Standings |
+| `0` | Jump to `★ Matchday` unified feed |
+| `1`–`6` | Jump directly to Football, F1, NBA, NFL, MLB, or NHL |
+| `[` / `]` | Cycle across Matchday and all 6 sports |
+| `j` / `k` or `↑` / `↓` | Move cursor through matches |
+| `←` / `→` | Switch between Schedule, Live, Standings, and News |
+| `Enter` | Expand/collapse focused match details |
+| `/` | Open fuzzy Command Palette across all 6 sports |
+| `s` | Toggle Anti-Spoiler Shield |
+| `h` | Toggle floating Matchday HUD |
 | `r` | Refresh scores |
-| `s` | Toggle anti-spoiler mode |
-| `h` | Toggle the floating Matchday HUD |
-| `←` / `→` | Move between tabs and controls |
-| `Enter` | Activate the focused control or match |
+| `Esc` | Close palette / settings / panel |
 
-Common shell commands:
+Common `omarchy-shell` IPC commands:
 
 ```bash
 omarchy-shell miguel.omasports toggle
-omarchy-shell miguel.omasports route live
+omarchy-shell miguel.omasports matchday
+omarchy-shell miguel.omasports palette
+omarchy-shell miguel.omasports hud
 omarchy-shell miguel.omasports sport f1
-omarchy-shell miguel.omasports refresh
+omarchy-shell miguel.omasports route standings
 omarchy-shell miguel.omasports toggleSpoiler
-omarchy-shell miguel.omasports toggleHud
-omarchy-shell miguel.omasports getActiveSport
+omarchy-shell miguel.omasports exportIcs
+omarchy-shell miguel.omasports refresh
 ```
-
-The complete IPC contract, including safe headless-test controls, is documented in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Requirements
 
-- Omarchy with its Quickshell-based desktop shell
-- Python 3 (`/usr/bin/python3`) for bounded provider requests and secure local state/cache handling
-- `xdg-open` for opening provider match pages
-- `notify-send` for desktop notifications (optional; scores still work without it)
-
-No account, API key, background daemon, or separate service is required.
+- Omarchy 4.5+ with Quickshell (Qt 6.12+)
+- Python 3 (`/usr/bin/python3`, standard library only — zero pip/system packages required)
+- `xdg-open` for opening external `https://` match links
+- `notify-send` for desktop notifications (optional)
 
 ## Development
 
-Validate the plugin and run the fast local quality gate:
+Validate the plugin, run the fast local quality gate, and verify marketplace security compliance:
 
 ```bash
 omarchy plugin validate .
-node tests/run-all.mjs --quick
+npm run test:quick
+npm run test:marketplace
 ```
 
-The repository also includes:
+Additional suites:
 
 ```bash
-npm run test:marketplace                   # local replica of marketplace validation & security baseline
-node tests/ui-session.mjs -- node tests/interaction.mjs # isolated IPC and navigation tests
-node tests/ui-session.mjs                  # isolated visual regression suite
-node tests/offline.mjs                     # frozen provider payload regressions
-node tests/live.mjs all                     # live provider acceptance tests; network required
-node tests/release-guard.mjs                # release payload safety checks
-npm test                                    # alias for the quick quality gate
-npm run test:visual:scale2                  # 2x fractional-scaling comparison
+npm run test:worker                                       # persistent NDJSON worker & rich provider tests
+node tests/ui-session.mjs -- node tests/capture-v2-screenshots.mjs --mode=dark
+node tests/offline.mjs                                    # frozen provider payload regressions
+node tests/live.mjs all                                   # live provider acceptance tests
+/usr/lib/qt6/bin/qmllint *.qml views/*.qml components/*.qml
 ```
 
-Optional CI-only static analysis (no runtime dependencies):
-
-```bash
-uvx ruff check secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
-uvx mypy secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
-qmllint -i /usr/share/omarchy/shell/Commons/qmldir -i /usr/share/omarchy/shell/Ui/qmldir ./*.qml
-```
-
-The UI session runs production components in a private Quickshell host with temporary preferences. Visual and interaction tests create a temporary `HEADLESS-*` Wayland monitor, suppress keyboard focus, and clean up when finished. Cross-display dismissal surfaces are disabled only in the private host; your running shell and bar layout are untouched. The visual suite uses the built-in deterministic mock mode so screenshots do not depend on changing match data.
-
-For local UI work, launch the shell with mock data:
+For local UI development with deterministic mock data:
 
 ```bash
 OMASPORTS_MOCK=1 omarchy-launch-shell
 ```
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for the architecture map, provider polling floors, IPC details, and the full testing playbook, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+See [DEVELOPMENT.md](DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for architecture details and contribution guidelines.
 
 ## License
 

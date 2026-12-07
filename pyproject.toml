@@ -15,12 +15,14 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "secure_io.py" = ["EXE001"]
+"worker/*.py" = ["EXE001"]
 "tests/*.py" = ["EXE001"]
 
 [tool.mypy]
 python_version = "3.10"
 files = [
   "secure_io.py",
+  "worker",
   "tests/security-helper.py",
   "tests/diff.py",
   "tests/crop.py",

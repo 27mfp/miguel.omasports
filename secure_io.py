@@ -38,7 +38,7 @@ CREST_MAX_BYTES = 512 * 1024
 CREST_MAX_DIMENSION = 2048
 MAX_CACHE_ENTRIES = 4096
 
-DATA_HOSTS = frozenset({"www.fotmob.com", "site.api.espn.com", "api.jolpi.ca"})
+DATA_HOSTS = frozenset({"www.fotmob.com", "site.api.espn.com", "api.jolpi.ca", "api.openf1.org"})
 CREST_HOSTS = frozenset({"images.fotmob.com", "a.espncdn.com"})
 ALLOWED_TOOLS = {
     "notify-send": "/usr/bin/notify-send",
@@ -644,6 +644,16 @@ def exec_tool(tool: str, args: list[str]) -> int:
     executable = ALLOWED_TOOLS.get(tool)
     if executable is None:
         raise SecurityError("tool is not allowlisted")
+    if tool == "xdg-open":
+        url = args[-1] if args else ""
+        if len(args) > 2 or (len(args) == 2 and args[0] != "--"):
+            raise SecurityError("xdg-open requires a single https:// URL")
+        if not url or url.startswith("-") or any(ord(ch) <= 32 or ord(ch) == 127 for ch in url):
+            raise SecurityError("xdg-open URL is invalid")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            raise SecurityError("xdg-open requires a clean https:// URL")
+        args = ["--", url]
     st = os.stat(executable, follow_symlinks=True)
     if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or not (st.st_mode & stat.S_IXUSR):
         raise SecurityError("tool executable failed trust check")

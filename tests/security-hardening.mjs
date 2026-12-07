@@ -15,7 +15,7 @@ import {
 } from "../.github/marketplace/check-local.mjs"
 
 const helperSource = readFileSync(new URL("../secure_io.py", import.meta.url), "utf8")
-const panelSource = readFileSync(new URL("../Panel.qml", import.meta.url), "utf8")
+const serviceSource = readFileSync(new URL("../Service.qml", import.meta.url), "utf8")
 
 const behavioral = spawnSync("/usr/bin/python3", ["-I", "-S", new URL("./security-helper.py", import.meta.url).pathname], {
   encoding: "utf8",
@@ -46,7 +46,7 @@ assert.match(helperSource, /zlib\.crc32/)
 assert.match(helperSource, /hashlib\.sha256/)
 assert.match(helperSource, /os\.O_NOFOLLOW/)
 assert.match(helperSource, /os\.replace\(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd\)/)
-assert.match(panelSource, /crest-batch/)
+assert.match(serviceSource, /crest-batch/)
 
 for (const fixture of [
   "fotmob-team-9825.html",
