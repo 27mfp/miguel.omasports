@@ -23,6 +23,8 @@ from typing import Any
 from worker.http_pool import KeepAliveHTTPSPool
 from worker.security import DATA_HOSTS
 
+OPENF1_HOSTS = frozenset({"api.openf1.org"})
+
 COMPOUND_CODE = {
     "SOFT": "S",
     "MEDIUM": "M",
@@ -523,14 +525,14 @@ def fetch_f1_round(
         try:
             _, _, st_raw = pool.get(
                 "https://api.openf1.org/v1/stints?session_key=latest",
-                allowed_hosts=DATA_HOSTS,
+                allowed_hosts=OPENF1_HOSTS,
                 max_bytes=1024 * 1024,
                 timeout=8.0,
                 extra_headers=hdrs,
             )
             _, _, drv_raw = pool.get(
                 "https://api.openf1.org/v1/drivers?session_key=latest",
-                allowed_hosts=DATA_HOSTS,
+                allowed_hosts=OPENF1_HOSTS,
                 max_bytes=1024 * 1024,
                 timeout=8.0,
                 extra_headers=hdrs,

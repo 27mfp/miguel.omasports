@@ -22,6 +22,15 @@ from worker.security import FETCH_HARD_MAX_BYTES, SecurityError, validate_https_
 MAX_REDIRECTS = 5
 MAX_CONNS_PER_HOST = 4
 DEFAULT_UA = "OmaSports/2.0"
+_SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+
+
+def _origin_key(parsed: urllib.parse.SplitResult) -> tuple[str, str, int]:
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    default_port = 443 if scheme == "https" else (80 if scheme == "http" else 0)
+    port = parsed.port if parsed.port is not None else default_port
+    return (scheme, host, port)
 
 
 class KeepAliveHTTPSPool:
@@ -148,9 +157,17 @@ class KeepAliveHTTPSPool:
         if max_bytes <= 0 or max_bytes > FETCH_HARD_MAX_BYTES:
             raise SecurityError("invalid response byte limit")
 
+        if extra_headers:
+            for key, val in extra_headers.items():
+                if any(ord(c) < 32 for c in key + val):
+                    raise SecurityError("header contains control characters")
+
         current_url = url
+        parsed = validate_https_url(current_url, allowed_hosts)
+        initial_origin = _origin_key(parsed)
+        strip_credentials = False
+
         for _ in range(MAX_REDIRECTS + 1):
-            parsed = validate_https_url(current_url, allowed_hosts)
             headers: dict[str, str] = {
                 "Accept": "*/*",
                 "Accept-Encoding": "gzip, deflate",
@@ -163,8 +180,8 @@ class KeepAliveHTTPSPool:
                 headers["If-None-Match"] = etag
             if extra_headers:
                 for key, val in extra_headers.items():
-                    if any(ord(c) < 32 for c in key + val):
-                        raise SecurityError("header contains control characters")
+                    if strip_credentials and key.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        continue
                     headers[key] = val
 
             status, resp_headers, raw = self._single_hop(
@@ -175,8 +192,12 @@ class KeepAliveHTTPSPool:
                 loc = resp_headers.get("location", "").strip()
                 if not loc:
                     raise SecurityError("redirect missing Location header")
-                current_url = urllib.parse.urljoin(current_url, loc)
-                validate_https_url(current_url, allowed_hosts)
+                next_url = urllib.parse.urljoin(current_url, loc)
+                next_parsed = validate_https_url(next_url, allowed_hosts)
+                if _origin_key(next_parsed) != initial_origin:
+                    strip_credentials = True
+                current_url = next_url
+                parsed = next_parsed
                 continue
 
             if status == 304:

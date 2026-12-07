@@ -191,3 +191,155 @@ print("PYTHON_WORKER_TESTS_OK")
   assert.equal(res.status, 0, res.stderr || res.stdout)
   assert.match(res.stdout, /PYTHON_WORKER_TESTS_OK/)
 })
+
+test("KeepAliveHTTPSPool redirect credential stripping and OpenF1 origin isolation", () => {
+  const py = `
+import concurrent.futures, json, sys
+sys.path.insert(0, ${JSON.stringify(repoRoot)})
+from worker.http_pool import KeepAliveHTTPSPool
+from worker.providers.f1 import OPENF1_HOSTS, fetch_f1_round
+from worker.security import DATA_HOSTS, SecurityError
+
+
+class ScriptedPool(KeepAliveHTTPSPool):
+    def __init__(self, responses):
+        super().__init__()
+        self._responses = list(responses)
+        self.calls = []
+
+    def _single_hop(self, parsed, *, max_bytes, timeout, headers):
+        self.calls.append((parsed.geturl(), dict(headers)))
+        return self._responses.pop(0)
+
+
+# 1. Implicit port -> explicit :443 on same host keeps Authorization
+pool = ScriptedPool([
+    (302, {"location": "https://api.openf1.org:443/v1/stints?page=2"}, b""),
+    (200, {}, b"ok"),
+])
+status, _, body = pool.get(
+    "https://api.openf1.org/v1/stints",
+    allowed_hosts=DATA_HOSTS,
+    max_bytes=1024,
+    extra_headers={"Authorization": "Bearer dummy-token"},
+)
+assert status == 200 and body == b"ok"
+assert len(pool.calls) == 2
+assert pool.calls[0][1].get("Authorization") == "Bearer dummy-token"
+assert pool.calls[1][1].get("Authorization") == "Bearer dummy-token"
+
+# 2. Relative Location on same origin preserves Authorization
+pool = ScriptedPool([
+    (307, {"location": "/v1/stints?session_key=latest&next=1"}, b""),
+    (200, {}, b"rel-ok"),
+])
+status, _, body = pool.get(
+    "https://api.openf1.org/v1/stints",
+    allowed_hosts=DATA_HOSTS,
+    max_bytes=1024,
+    extra_headers={"Authorization": "Bearer dummy-token"},
+)
+assert status == 200 and body == b"rel-ok"
+assert pool.calls[1][0] == "https://api.openf1.org/v1/stints?session_key=latest&next=1"
+assert pool.calls[1][1].get("Authorization") == "Bearer dummy-token"
+
+# 3. Cross-origin redirect strips Authorization/Proxy-Authorization/Cookie case-insensitively
+#    AND keeps them stripped even if a later hop redirects back to the initial origin
+pool = ScriptedPool([
+    (302, {"location": "https://api.jolpi.ca/bounce"}, b""),
+    (302, {"location": "https://api.openf1.org/v1/final"}, b""),
+    (200, {}, b"bounced"),
+])
+status, _, body = pool.get(
+    "https://api.openf1.org/v1/start",
+    allowed_hosts=DATA_HOSTS,
+    max_bytes=1024,
+    extra_headers={
+        "aUtHoRiZaTiOn": "Bearer dummy-token",
+        "PROXY-AUTHORIZATION": "Basic ZHVtbXk=",
+        "cookie": "sid=dummy",
+        "X-Trace": "keep-me",
+    },
+)
+assert status == 200 and body == b"bounced"
+assert len(pool.calls) == 3
+hop0_lower = {k.lower() for k in pool.calls[0][1]}
+hop1_lower = {k.lower() for k in pool.calls[1][1]}
+hop2_lower = {k.lower() for k in pool.calls[2][1]}
+assert {"authorization", "proxy-authorization", "cookie"}.issubset(hop0_lower)
+assert not ({"authorization", "proxy-authorization", "cookie"} & hop1_lower)
+assert not ({"authorization", "proxy-authorization", "cookie"} & hop2_lower)
+assert pool.calls[1][1].get("X-Trace") == "keep-me"
+assert pool.calls[2][1].get("X-Trace") == "keep-me"
+
+# 4. OpenF1 allowlist rejects redirects to other sports providers BEFORE sending a hop there
+pool = ScriptedPool([
+    (302, {"location": "https://api.jolpi.ca/steal-token"}, b""),
+    (200, {}, b"should-never-be-called"),
+])
+try:
+    pool.get(
+        "https://api.openf1.org/v1/stints",
+        allowed_hosts=OPENF1_HOSTS,
+        max_bytes=1024,
+        extra_headers={"Authorization": "Bearer dummy-token"},
+    )
+    raise AssertionError("expected SecurityError on cross-host OpenF1 redirect")
+except SecurityError:
+    pass
+assert len(pool.calls) == 1
+assert pool.calls[0][0] == "https://api.openf1.org/v1/stints"
+
+# 5. fetch_f1_round uses OPENF1_HOSTS for both OpenF1 requests and blocks cross-host redirects
+class F1RedirectCheckPool(KeepAliveHTTPSPool):
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def _single_hop(self, parsed, *, max_bytes, timeout, headers):
+        url = parsed.geturl()
+        self.seen.append((url, dict(headers)))
+        if parsed.hostname == "api.openf1.org" and "/stints" in parsed.path and "hop=1" not in parsed.query:
+            return 302, {"location": "/v1/stints?session_key=latest&hop=1"}, b""
+        if parsed.hostname == "api.openf1.org" and "/stints" in parsed.path:
+            return 200, {}, json.dumps([
+                {"driver_number": 1, "stint_number": 1, "compound": "SOFT", "lap_start": 1, "lap_end": 12, "tyre_age_at_start": 0}
+            ]).encode()
+        if parsed.hostname == "api.openf1.org" and "/drivers" in parsed.path:
+            return 200, {}, json.dumps([{"driver_number": 1, "name_acronym": "VER"}]).encode()
+        return 200, {}, b"{}"
+
+f1_pool = F1RedirectCheckPool()
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    snap = fetch_f1_round(f1_pool, ex, openf1_token="dummy-f1-token")
+assert len(snap["f1Stints"]) == 1 and snap["f1Stints"][0]["code"] == "VER"
+openf1_hops = [h for u, h in f1_pool.seen if "api.openf1.org" in u]
+assert len(openf1_hops) == 3
+assert all(h.get("Authorization") == "Bearer dummy-f1-token" for h in openf1_hops)
+other_hops = [h for u, h in f1_pool.seen if "api.openf1.org" not in u]
+assert all("Authorization" not in h for h in other_hops)
+
+# Verify cross-host redirect inside fetch_f1_round never reaches the external sports host
+class F1EvilRedirectPool(KeepAliveHTTPSPool):
+    def __init__(self):
+        super().__init__()
+        self.leaked = False
+
+    def _single_hop(self, parsed, *, max_bytes, timeout, headers):
+        if parsed.hostname == "api.openf1.org":
+            return 302, {"location": "https://site.api.espn.com/leak"}, b""
+        if parsed.hostname == "site.api.espn.com" and parsed.path == "/leak":
+            self.leaked = True
+        return 200, {}, b"{}"
+
+evil_pool = F1EvilRedirectPool()
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    snap = fetch_f1_round(evil_pool, ex, openf1_token="dummy-f1-token")
+assert snap["f1Stints"] == []
+assert evil_pool.leaked is False
+print("OPENF1_REDIRECT_TESTS_OK")
+`
+  const res = spawnSync("/usr/bin/python3", ["-I", "-S", "-c", py], { encoding: "utf8" })
+  assert.equal(res.status, 0, res.stderr || res.stdout)
+  assert.match(res.stdout, /OPENF1_REDIRECT_TESTS_OK/)
+})
