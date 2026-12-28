@@ -226,7 +226,7 @@ def parse_scoreboard(
         st_type = _as_dict(st.get("type"))
         state_str = str(st_type.get("state") or "pre").lower()
         status_name = str(st_type.get("name") or "").upper()
-        if "CANCEL" in status_name or "POSTPON" in status_name:
+        if any(word in status_name for word in ("CANCEL", "POSTPON", "ABANDON")):
             status = "cancelled"
         elif "SUSPEND" in status_name or "DELAY" in status_name:
             status = "live" if state_str == "in" else "upcoming"

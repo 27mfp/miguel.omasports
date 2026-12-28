@@ -6,7 +6,7 @@
 
 Measured against 2.0.0 with the same recorded provider responses:
 
-- **Requests:** each provider page is reused until it can have changed. With nothing live, polling drops from 420–480 to 24–40 requests per hour, and unchanged pages are revalidated with ETags instead of downloaded.
+- **Requests:** each provider page is reused until it can have changed. With nothing live, polling drops from 420–480 to 24–40 requests per hour, and unchanged pages are revalidated with ETags instead of downloaded. A live football page is asked for again when FotMob can have a newer copy (about 6 times an hour instead of 180).
 - **Refresh:** a football round that needed 2.6 s now takes 6 ms while its pages are still valid; the other sports go from 230–600 ms to about 1 ms. A first round is still bound by the network.
 - **Idle:** an open panel with nothing live no longer animates continuously (about 4% of a core before, 0% now).
 - **Startup:** the worker is ready in 35 ms instead of 69 ms and uses 12 MB instead of 18 MB.
@@ -15,7 +15,7 @@ Measured against 2.0.0 with the same recorded provider responses:
 
 - Team crests from ESPN were always rejected, so NBA, NFL, MLB and NHL only showed monograms.
 - An outage, a bot wall or a partial failure no longer replaces good data with an empty schedule. The footer says when data is old and why.
-- Followed football matches take their live score from the match page instead of a league page that can be an hour old.
+- Football live scores come from ESPN's scoreboard, renewed every few seconds, instead of a FotMob league page that can be an hour old. One request covers every match in play. Matches ESPN does not cover use FotMob, whose match pages are renewed every 10 minutes, and the footer shows the real age of the score. Goals, red cards, possession and shots on target in an open match card come from ESPN's match summary while the match is on, and so do lineups FotMob does not have yet. xG, momentum, shot maps and player ratings still come from FotMob.
 - Match details and links open the right match when two teams meet twice in a season.
 - F1: every race has its winner (the list stopped at the fifth race), the running order shows its constructors, half points survive, and unmapped circuits no longer borrow another circuit's drawing.
 - The command palette no longer reveals the F1 winner while spoilers are hidden, and upcoming US games no longer show a US Eastern time.

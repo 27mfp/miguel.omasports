@@ -259,9 +259,7 @@ class WorkerDaemon:
             from worker.providers.fotmob import fetch_football_detail
 
             match_id = str(req.get("matchId") or "")
-            page = fetch_football_detail(
-                self._resources, str(req.get("matchId") or ""), force=bool(req.get("force", False))
-            )
+            page = fetch_football_detail(self._resources, self._fetches, match_id, force=bool(req.get("force", False)))
             if page is None:
                 return {"matchId": match_id, "bundle": None}
             if req.get("rev") == page.digest:

@@ -53,6 +53,8 @@ def espn(url, state="pre", hours=30, score="0"):
 def ok(body, **headers): return 200, headers, json.dumps(body).encode()
 def offline(url, headers): raise OSError("offline")
 def next_data(props): return 200, {}, ('<script id="__NEXT_DATA__">' + json.dumps({"props": {"pageProps": props}}) + '</script>').encode()
+def hour_old(props):
+    status, _, raw = next_data(props); return status, {"cache-control": "s-maxage=3600", "age": "3000"}, raw
 def fetch(d, sport, **kw): return d._dispatch({"op": "fetch-sport", "sport": sport, **kw})
 `
 
@@ -344,8 +346,8 @@ assert not any("asOf" in m for m in r["matches"] if m["status"] != "live")
 
 league = {"id": 1, "home": {"id": 10, "name": "H"}, "away": {"id": 99, "name": "A"}, "status": {"utcTime": iso(-1), "started": True, "scoreStr": "0 - 0"}, "pageUrl": "/matches/x/1#1"}
 def route(url, headers):
-    if "/leagues/" in url: return next_data({"details": {"id": 47, "name": "L"}, "fixtures": {"allMatches": [league]}})
-    if "/teams/" in url: return next_data({"fixtures": {"allFixtures": {"fixtures": [league]}}})
+    if "/leagues/" in url: return hour_old({"details": {"id": 47, "name": "L"}, "fixtures": {"allMatches": [league]}})
+    if "/teams/" in url: return hour_old({"fixtures": {"allFixtures": {"fixtures": [league]}}})
     if down[0]: raise OSError("match page down")
     return next_data({"header": {"teams": [{"id": 10}], "status": {"utcTime": iso(-1), "started": True, "scoreStr": "2 - 0"}}, "content": {}})
 down = [True]
@@ -358,6 +360,167 @@ assert seen["failed"] == [] and "asOf" not in seen["matches"][0] and seen["match
 down[0] = True; age(61)
 r = fetch(d, "football", **kw)
 assert r["failed"] == ["matches"] and r["failedLeagues"] == [] and abs(r["matches"][0]["asOf"] - seen["updatedAt"]) < 5, r
+`)
+
+py("a copy held by the provider's edge is asked again only once it can change, and is shown with its real age", `
+from worker.resources import edge_copy
+assert edge_copy({"cache-control": "public, max-age=600, s-maxage=600", "age": "141"}) == (141.0, 459.0)
+assert edge_copy({"cache-control": "s-maxage=600", "age": "659"}) == (659.0, 0.0), "expired: the next copy may be there already"
+assert edge_copy({"cache-control": "s-maxage=99999999"}) == (0.0, 600.0) and edge_copy({"cache-control": "max-age=4", "age": "x"}) == (0.0, 0.0)
+league = {"id": 1, "home": {"id": 10, "name": "H"}, "away": {"id": 99, "name": "A"}, "status": {"utcTime": iso(-1), "started": True, "scoreStr": "0 - 0"}, "pageUrl": "/matches/x/1#1"}
+copy = {"age": 141, "score": "1 - 0"}
+def route(url, headers):
+    if "/leagues/" in url: return hour_old({"details": {"id": 47, "name": "L"}, "fixtures": {"allMatches": [league]}})
+    status, _, raw = next_data({"header": {"teams": [{"id": 10}], "status": {"utcTime": iso(-1), "started": True, "scoreStr": copy["score"]}}, "content": {}})
+    return status, {"cache-control": "public, max-age=600, s-maxage=600", "age": str(copy["age"])}, raw
+d = daemon(route)
+kw = dict(leagueIds=["47"], visible=True)
+def asked(): return sum("/match/" in u for u in d._pool.calls)
+assert abs(time.time() - fetch(d, "football", **kw)["updatedAt"] - 141) < 5, "the score is as old as the copy"
+for _ in range(7):
+    age(60); fetch(d, "football", force=True, **kw)
+assert asked() == 1, asked()
+copy.update(age=1, score="2 - 0"); age(45)
+r = fetch(d, "football", **kw)
+assert asked() == 2 and r["matches"][0]["homeScore"] == 2 and time.time() - r["updatedAt"] < 6, r["matches"]
+`)
+
+py("live football scores come from the fastest source that knows the match", `
+from worker.providers.football_scores import find_match, _parse
+ko = iso(-1)
+def event(home, away, score, state="in", clock="62'", when=ko, name="STATUS_SECOND_HALF"):
+    side = lambda where, team, goals: {"homeAway": where, "score": goals, "team": {"displayName": team, "abbreviation": team[:3].upper()}}
+    return {"id": "9", "date": when[:16] + "Z", "status": {"type": {"state": state, "name": name, "shortDetail": clock}}, "competitions": [{"competitors": [side("home", home, score[0]), side("away", away, score[1])]}]}
+def rows(*events): return _parse(json.dumps({"events": events}).encode())
+def score_of(match, board):
+    row = find_match(match, board); return row and row["live"]
+def ours(home, away, when=ko): return {"time": when, "home": {"name": home, "shortName": home}, "away": {"name": away, "shortName": away}}
+board = rows(event("FC Porto", "C.D. Nacional", "21"), event("Manchester City", "Leeds United", "10"), event("Maritimo", "Braga", "00"))
+assert score_of(ours("FC Porto", "Nacional"), board)["scoreText"] == "2\u20131"
+assert score_of(ours("Marítimo", "SC Braga"), board)["scoreText"] == "0\u20130" and score_of(ours("Man City", "Leeds"), board)["homeScore"] == 1
+assert score_of(ours("Nacional", "FC Porto"), board) is None, "home and away are not interchangeable"
+assert score_of(ours("FC Porto", "Benfica"), board) is None and score_of(ours("Bristol City", "Newcastle United"), board) is None, "common words do not make a match"
+lone = rows(event("Manchester City", "Leeds United", "10"), event("Arsenal Women", "Chelsea Women", "30"), event("Sporting CP", "Vitória SC", "11"))
+assert score_of(ours("Manchester United", "Newcastle United"), lone) is None, "one shared word is not the other team"
+assert score_of(ours("Arsenal", "Chelsea"), lone) is None and score_of(ours("Arsenal (W)", "Chelsea (W)"), lone)["homeScore"] == 3
+womens = event("Arsenal", "Chelsea", "40"); womens["season"] = {"slug": "2026-27-english-womens-super-league"}
+assert score_of(ours("Arsenal", "Chelsea"), rows(womens)) is None and score_of(ours("Arsenal (W)", "Chelsea (W)"), rows(womens))["homeScore"] == 4
+assert score_of(ours("Sporting CP", "Vitória de Guimarães"), lone)["scoreText"] == "1\u20131", "a name made of common words"
+assert score_of(ours("FC Porto", "Nacional", iso(3)), board) is None, "another meeting of the same teams"
+assert score_of(ours("FC Porto", "Nacional"), board + board) is None, "in doubt, no score"
+clock = lambda text, **kw: rows(event("A1x", "B1x", "11", clock=text, **kw))[0]["live"]
+assert clock("45'+2'")["liveTime"] == "45+2\u2019" and clock("HT")["liveTime"] == "HT"
+assert clock("FT-Pens", state="post", name="STATUS_FINAL_PEN")["statusReason"] == "Pen"
+assert clock("Abandoned", state="post", name="STATUS_ABANDONED")["status"] == "cancelled"
+
+league = {"id": 1, "home": {"id": 10, "name": "Marítimo"}, "away": {"id": 99, "name": "SC Braga"}, "status": {"utcTime": ko}, "pageUrl": "/matches/x/1#1"}
+feed = {"events": [event("Maritimo", "Braga", "20")], "down": False}; league_age = {}
+def route(url, headers):
+    if "/leagues/" in url:
+        status, _, raw = next_data({"details": {"id": 61, "name": "L"}, "fixtures": {"allMatches": [league]}})
+        return status, {"cache-control": "s-maxage=3600", **league_age}, raw
+    if "espn" in url:
+        if feed["down"]: raise OSError("espn down")
+        return ok({"events": feed["events"]})
+    status, _, raw = next_data({"header": {"teams": [{"id": 10}], "status": {"utcTime": ko, "started": True, "scoreStr": "1 - 0"}}, "content": {}})
+    return status, {"cache-control": "s-maxage=600", "age": "300"}, raw
+def pages(d): return sum("/match/" in u for u in d._pool.calls)
+def score(d, **kw):
+    r = fetch(d, "football", leagueIds=["61"], **{"visible": True, **kw}); return r, r["matches"][0]
+d = daemon(route)
+r, m = score(d)
+assert (m["status"], m["scoreText"], m["liveTime"], pages(d)) == ("live", "2\u20130", "62\u2019", 0), m
+assert "asOf" not in m and time.time() - r["updatedAt"] < 5 and m["id"] == "1" and m["home"]["name"] == "Marítimo"
+# ESPN fails: the page is older than its last answer, so the newer score stays, then the page takes over.
+feed["down"] = True; age(61)
+r, m = score(d)
+assert m["scoreText"] == "2\u20130" and pages(d) == 1 and 55 < time.time() - m["asOf"] < 70, m
+# ESPN does not know the match, or lists it without following it: its FotMob page is used.
+feed["down"] = False
+for events in ([], [event("Maritimo", "Braga", "00", state="pre", clock="Scheduled")]):
+    feed["events"] = events; age(61)
+    d = daemon(route); r, m = score(d)
+    assert (m["scoreText"], pages(d)) == ("1\u20130", 1) and 295 < time.time() - r["updatedAt"] < 310, m
+# With the panel closed, a score nobody follows (the bar may show it) keeps moving and asks for no match page.
+feed["events"] = [event("Maritimo", "Braga", "20")]; age(61)
+d = daemon(route); score(d); feed["events"] = [event("Maritimo", "Braga", "30")]; age(61)
+r, m = score(d, visible=False)
+assert (m["scoreText"], pages(d)) == ("3\u20130", 0) and time.time() - r["updatedAt"] < 5, m
+# ESPN does not know it and the league page is older: the match page already read still counts, with its age.
+league["status"] = {"utcTime": ko, "started": True, "scoreStr": "0 - 0"}; feed["events"] = []; league_age["age"] = "3000"; age(4000)
+d = daemon(route); assert score(d)[1]["scoreText"] == "1\u20130" and pages(d) == 1
+r, m = score(d, visible=False)
+assert (m["scoreText"], pages(d)) == ("1\u20130", 1) and 295 < time.time() - r["updatedAt"] < 310, m
+# Once the league page is the newer one, it wins, with its own age.
+league["status"]["scoreStr"] = "1 - 1"; league_age["age"] = "10"; age(4000)
+r, m = score(d, visible=False)
+assert (m["scoreText"], pages(d)) == ("1\u20131", 1) and 5 < time.time() - r["updatedAt"] < 20, m
+# Read seconds after ESPN's board, it does not.
+feed["events"] = [event("Maritimo", "Braga", "21")]; age(4000); d = daemon(route); score(d)
+d._resources.peek("https://www.fotmob.com/leagues/61/overview").as_of = time.time() + 15
+assert score(d)[1]["scoreText"] == "2\u20131"
+feed["events"] = [event("Maritimo", "Braga", "21", state="post", clock="FT", name="STATUS_FULL_TIME")]; age(61)
+r, m = score(daemon(route), teamIds=["10"], visible=False)
+assert (m["status"], m["scoreText"], m["statusReason"]) == ("finished", "2\u20131", "FT"), m
+`)
+
+py("live match details take ESPN's newer parts and keep what only FotMob has", `
+ko = iso(-1)
+def side(where, team, tid, goals, **kw): return {"homeAway": where, "score": str(goals), "id": tid, "team": {"id": tid, "displayName": team}, **kw}
+def play(kind, clock, team, *names, goal=False, **kw): return {"type": {"type": kind}, "clock": {"displayValue": clock}, "scoringPlay": goal, "shootout": False, "team": {"id": team}, "participants": [{"athlete": {"displayName": n}} for n in names], **kw}
+def stats(*pairs): return [{"name": n, "displayValue": v} for n, v in pairs]
+def squad(where, scorer): return {"homeAway": where, "formation": "4-4-2", "roster": [{"starter": n < 12, "jersey": str(n), "formationPlace": str(n), "athlete": {"displayName": f"P{n}"}, "stats": [{"name": "totalGoals", "value": float(n == scorer)}]} for n in range(14, 0, -1)]}
+plays = [play("kickoff", "", ""), play("goal---header", "12'", "h", "Ana", "Rui", goal=True), play("own-goal", "45'+2'", "a", "Zé", goal=True),
+    play("penalty---scored", "60'", "h", "Eva", goal=True), play("yellow-card", "61'", "h", "Eva"), play("red-card", "62'", "a", "Gil"), play("penalty---missed", "70'", "a", "Ivo"), {**play("penalty---scored", "120'", "h", "Eva", goal=True), "shootout": True}]
+feed = {"state": "in", "score": (2, 1), "plays": plays, "down": False, "share": ("55.5", "44.5")}
+page = {"status": {"utcTime": ko, "started": True, "scoreStr": "1 - 0"}, "xi": True, "age": "300"}
+def route(url, headers):
+    if "/match/" in url:
+        starters = [{"name": "Eva Real", "shirtNumber": "9", "performance": {"rating": 8.1}}]
+        content = {"momentum": {"main": {"data": [{"minute": 1, "value": 5}]}}, "matchFacts": {"events": [{"type": "Goal", "time": 12, "nameStr": "Ana", "isHome": True}]},
+            "stats": {"Periods": {"All": {"stats": [{"stats": [{"key": "BallPossesion", "stats": [50, 50]}, {"key": "expected_goals", "stats": ["0.9", "0.1"]}, {"key": "ShotsOnTarget", "stats": [1, 0]}]}]}}}}
+        if page["xi"]: content["lineup"] = {"homeTeam": {"formation": "4-3-3", "starters": starters}, "awayTeam": {"formation": "4-3-3", "starters": starters}}
+        status, _, raw = next_data({"header": {"teams": [{"id": 1, "name": "Marítimo"}, {"id": 2, "name": "SC Braga"}], "status": page["status"]}, "content": content})
+        return status, {"cache-control": "s-maxage=600", "age": page["age"]}, raw
+    if feed["down"]: raise OSError("espn down")
+    home, away = side("home", "Maritimo", "h", feed["score"][0]), side("away", "Braga", "a", feed["score"][1])
+    comp = {"date": ko, "status": {"type": {"state": feed["state"]}}, "competitors": [home, away]}
+    if "/scoreboard" in url: return ok({"events": [{"id": "77", "date": ko, "status": comp["status"], "competitions": [comp]}]})
+    assert url.endswith("summary?event=77"), url
+    return ok({"header": {"competitions": [comp]}, "keyEvents": feed["plays"], "rosters": [squad("home", 9), squad("away", 0)],
+        "boxscore": {"teams": [side("home", "", "h", 0, statistics=stats(("possessionPct", feed["share"][0]), ("shotsOnTarget", "6"))), side("away", "", "a", 0, statistics=stats(("possessionPct", feed["share"][1]), ("shotsOnTarget", "3")))]}})
+def detail(d, **kw): return d._dispatch({"op": "fetch-detail", "matchId": "5", **kw})
+d = daemon(route); r = detail(d); b = r["bundle"]
+assert [(g["minute"], g["minuteNum"], g["player"], g["assist"], g["isHome"]) for g in b["events"]["goals"]] == [("12'", 12, "Ana", "Rui", True), ("45+2'", 45, "Zé (OG)", "", False), ("60'", 60, "Eva (P)", "", True)], b["events"]
+assert [(c["minute"], c["player"], c["isHome"]) for c in b["events"]["redCards"]] == [("62'", "Gil", False)]
+assert b["stats"]["all"]["possession"] == [56, 44] and b["stats"]["all"]["shotsOnTarget"] == [6, 3] and b["stats"]["all"]["xG"] == ["0.9", "0.1"], b["stats"]
+eva = b["lineup"]["home"]["players"][0]
+assert (eva["name"], eva["rating"], eva["goals"], b["lineup"]["home"]["formation"], len(b["momentum"])) == ("Eva Real", "8.1", 1, "4-3-3", 1), b["lineup"]
+assert r["stale"] is False and detail(d, rev=r["rev"]).get("unchanged") is True
+age(30); n = len(d._pool.calls); detail(d, rev=r["rev"])
+assert not any("/match/" in u for u in d._pool.calls[n:]) and any("summary" in u for u in d._pool.calls[n:]), "only the fast feed is asked again"
+# ESPN fails: its last answer is still newer than the page.
+feed["down"] = True; age(61); r = detail(d)
+assert r["stale"] is True and len(r["bundle"]["events"]["goals"]) == 3
+# Where ESPN collects no statistics it lists zeros for all of them.
+feed.update(down=False, share=("0", "0")); age(30)
+assert detail(d)["bundle"]["stats"]["shotsOnTarget"] == [1, 0]
+# A score without all its plays never hides a goal, and FotMob's missing eleven is filled in.
+age(700); feed.update(share=("55.5", "44.5"), plays=plays[:2]); page["xi"] = False
+b = detail(daemon(route))["bundle"]
+assert [g["player"] for g in b["events"]["goals"]] == ["Ana"] and b["events"]["goals"][0]["assist"] == "", b["events"]
+assert [p["shirt"] for p in b["lineup"]["away"]["players"]] == [str(n) for n in range(1, 12)], b["lineup"]
+# Before kickoff ESPN's numbers are season averages, and only the elevens count.
+feed["state"] = "pre"; age(700)
+b = detail(daemon(route))["bundle"]
+assert b["stats"]["possession"] == [50, 50] and len(b["events"]["goals"]) == 1 and b["lineup"], b
+# A restart remembers how old the copy was.
+d = daemon(route); detail(d); url = "https://www.fotmob.com/match/5"
+assert 295 < time.time() - daemon(route)._resources.peek(url).as_of < 310
+# Once FotMob's page has the final result it is used as it is.
+age(700); page["status"] = {"utcTime": ko, "finished": True, "scoreStr": "2 - 1"}
+d = daemon(route); b = detail(d)["bundle"]
+assert b["details"]["finished"] is True and b["stats"]["possession"] == [50, 50] and not any("espn" in u for u in d._pool.calls)
 `)
 
 py("two meetings of the same teams never share a page", `

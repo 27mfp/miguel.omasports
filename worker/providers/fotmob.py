@@ -17,6 +17,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
+from worker.providers.football_scores import LIVE_FIELDS, fetch_scores, fetch_summary, find_match
 from worker.resources import (
     KICKOFF_LEAD,
     OVERDUE_WINDOW,
@@ -37,6 +38,8 @@ POLL_FLOOR = 20.0
 # than this only returns the same copy; match pages carry the live score.
 PAGE_FLOOR = 60.0
 MAX_LIVE_PAGES = 4
+NOT_STARTED_GRACE = 600.0
+LINEUP_LEAD = 90 * 60.0  # lineups come out about an hour before kickoff
 STATUS_ORDER = {"upcoming": 0, "live": 1, "finished": 2, "cancelled": 2}
 
 MAX_HTML_BYTES = 4 * 1024 * 1024
@@ -599,10 +602,8 @@ def parse_match_detail_bundle(raw: str | bytes | dict[str, Any]) -> dict[str, An
 
     live = parse_match({"status": status}, {})
     return {
-        "live": {
-            key: live[key]
-            for key in ("status", "homeScore", "awayScore", "scoreText", "statusReason", "liveTime", "time")
-        },
+        "live": {key: live[key] for key in (*LIVE_FIELDS, "time")},
+        "teams": [str(_as_dict(team).get("name") or "") for team in teams[:2]],
         "details": details,
         "events": _parse_events(content),
         "form": _parse_form(content),
@@ -641,14 +642,20 @@ def _get_detail(resources: ResourceCache, path: str, force: bool = False) -> Res
     return _get_page(resources, path, _parse_detail_page, _detail_ttl, POLL_FLOOR, force)
 
 
-def _overlay_live_pages(
+def _overlay_live_scores(
     resources: ResourceCache,
     executor: ThreadPoolExecutor,
     matches: dict[str, dict[str, Any]],
+    sources: dict[str, Resource],
     followed: set[str],
     visible: bool,
-) -> list[Resource | None]:
-    """Replace the hour-old state of matches in play with the one on their own page."""
+) -> tuple[list[Resource | None], list[float]]:
+    """Replace the hour-old state of matches in play with the newest one available.
+
+    ESPN's scoreboard covers most of them with one request. The others use their own
+    FotMob page. `sources` is the page each match came from. Returns the pages read and
+    the time of every live score shown.
+    """
     now = time.time()
     due: list[dict[str, Any]] = []
     for match in matches.values():
@@ -656,21 +663,58 @@ def _overlay_live_pages(
         in_window = start is not None and now - OVERDUE_WINDOW <= start <= now + KICKOFF_LEAD
         if match["pageUrl"] and (match["status"] == "live" or (match["status"] == "upcoming" and in_window)):
             due.append(match)
-    due.sort(key=lambda m: not {m["home"]["id"], m["away"]["id"]} & followed)
 
+    def is_followed(match: dict[str, Any]) -> bool:
+        return bool({match["home"]["id"], match["away"]["id"]} & followed)
+
+    due.sort(key=lambda m: not is_followed(m))
+    boards = fetch_scores(resources, executor, due) if due else []
+
+    found: dict[str, list[tuple[dict[str, Any], Resource]]] = {match["id"]: [] for match in due}
     pages: list[tuple[dict[str, Any], Any]] = []
     for match in due:
         cached = resources.peek(f"https://www.fotmob.com{match['pageUrl']}")
         if cached and STATUS_ORDER[cached.data["live"]["status"]] == 2:
             matches[match["id"]] = {**match, **cached.data["live"]}
-        elif {match["home"]["id"], match["away"]["id"]} & followed or (visible and len(pages) < MAX_LIVE_PAGES):
+            continue
+        answered = False
+        for board in boards:
+            row = find_match(match, board.data)
+            if row is None:
+                continue
+            score = row["live"]
+            found[match["id"]].append((score, board))
+            # Some competitions are listed but not followed live there.
+            late = match["status"] == "live" or now - (parse_time(match["time"]) or 0.0) > NOT_STARTED_GRACE
+            answered = not board.stale and (score["status"] != "upcoming" or not late)
+        if not answered and (is_followed(match) or (visible and len(pages) < MAX_LIVE_PAGES)):
             pages.append((match, executor.submit(_get_detail, resources, match["pageUrl"])))
-    results = [(match, fut.result()) for match, fut in pages]
-    for match, page in results:
-        if page and STATUS_ORDER[page.data["live"]["status"]] >= max(1, STATUS_ORDER[match["status"]]):
-            own = {k: v for k, v in match.items() if k != "asOf"}
-            matches[match["id"]] = dated([{**own, **page.data["live"]}], page)[0]
-    return [page for _, page in results]
+        elif cached:
+            found[match["id"]].append((cached.data["live"], cached))
+
+    read = [(match, future.result()) for match, future in pages]
+    for match, page in read:
+        if page:
+            found[match["id"]].append((page.data["live"], page))
+    scored_at: list[float] = []
+    for match in due:
+        usable = [
+            c for c in found[match["id"]] if STATUS_ORDER[c[0]["status"]] >= max(1, STATUS_ORDER[match["status"]])
+        ]
+        own_page = sources[match["id"]]
+        if match["status"] == "live":
+            usable.append((match, own_page))
+        if not usable:
+            continue
+        # The page of a whole league can lag its own date, so seconds are not enough to prefer it.
+        score, source = max(
+            usable, key=lambda c: (STATUS_ORDER[c[0]["status"]], c[1].as_of - (60 if c[1] is own_page else 0))
+        )
+        own = {k: v for k, v in match.items() if k != "asOf"}
+        matches[match["id"]] = dated([{**own, **score}], source)[0]
+        if score["status"] == "live":
+            scored_at.append(source.as_of)
+    return [page for _, page in read], scored_at
 
 
 def fetch_football_round(
@@ -714,6 +758,7 @@ def fetch_football_round(
     ]
 
     matches_by_id: dict[str, dict[str, Any]] = {}
+    sources: dict[str, Resource] = {}
     standings: dict[str, list[dict[str, Any]]] = {}
     leagues = {lid: fut.result() for lid, fut in league_futs.items()}
     teams = [fut.result() for fut in team_futs]
@@ -723,17 +768,22 @@ def fetch_football_round(
             continue
         if page.data["standings"]:
             standings[page.data["league"]["name"]] = page.data["standings"]
-        matches_by_id.update((m["id"], m) for m in dated(page.data["matches"], page))
+        for m in dated(page.data["matches"], page):
+            matches_by_id[m["id"]], sources[m["id"]] = m, page
 
     for team in teams:
-        for m in dated(team.data, team) if team else []:
+        if team is None:
+            continue
+        for m in dated(team.data, team):
             existing = matches_by_id.get(m["id"])
             if existing is None or STATUS_ORDER[m["status"]] > STATUS_ORDER[existing["status"]]:
-                matches_by_id[m["id"]] = m
+                matches_by_id[m["id"]], sources[m["id"]] = m, team
 
-    live_pages = _overlay_live_pages(resources, executor, matches_by_id, set(clean_teams), visible)
+    live_pages, scored_at = _overlay_live_scores(
+        resources, executor, matches_by_id, sources, set(clean_teams), visible
+    )
 
-    return round_result(
+    body = round_result(
         {
             "sport": "football",
             "matches": sorted(matches_by_id.values(), key=lambda x: str(x.get("time") or "")),
@@ -743,14 +793,57 @@ def fetch_football_round(
         {"matches": [*leagues.values(), *teams, *live_pages]},
         "matches",
     )
+    # A score is as old as the copy it came from, not as the request that read it.
+    return {**body, "updatedAt": min(scored_at)} if scored_at else body
 
 
-def fetch_football_detail(resources: ResourceCache, match_id: str, *, force: bool = False) -> Resource | None:
-    """Match page bundle, or None for a match that has no page."""
+def _with_summary(bundle: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    """The FotMob bundle with the parts ESPN renews faster; xG, momentum and shots stay."""
+    out = dict(bundle)
+    if summary["events"]:
+        out["events"] = summary["events"]
+    if summary["stats"]:
+        stats = bundle["stats"] or {}
+        out["stats"] = {**stats, **summary["stats"], "all": {**stats.get("all", {}), **summary["stats"]}}
+    if summary["lineup"]:
+        out["lineup"] = summary["lineup"]
+        if bundle["lineup"]:  # the same eleven, with ratings
+            scored = {
+                side: {p["shirt"]: p["goals"] for p in team["players"]} for side, team in summary["lineup"].items()
+            }
+            out["lineup"] = {
+                side: {
+                    **team,
+                    "players": [{**p, "goals": scored[side].get(p["shirt"], p["goals"])} for p in team["players"]],
+                }
+                for side, team in bundle["lineup"].items()
+            }
+    return out
+
+
+def fetch_football_detail(
+    resources: ResourceCache, executor: ThreadPoolExecutor, match_id: str, *, force: bool = False
+) -> Resource | None:
+    """Match page bundle, or None for a match that has no page.
+
+    While the page can be behind the match, ESPN's newer events, stats and lineup replace its own.
+    """
     clean = _match_page(match_id)
     if not clean:
         return None
     page = _get_detail(resources, clean, force)
     if page is None:
         raise ProviderUnavailable("match page unreachable and nothing cached")
-    return page
+    live, teams = page.data["live"], page.data.get("teams") or []
+    start = parse_time(live["time"])
+    in_window = start is not None and -LINEUP_LEAD <= time.time() - start <= OVERDUE_WINDOW
+    if STATUS_ORDER[live["status"]] == 2 or not in_window or len(teams) != 2:
+        return page
+    match = {"time": live["time"], "home": {"name": teams[0]}, "away": {"name": teams[1]}}
+    summary = fetch_summary(resources, executor, match, force)
+    # A page made this minute says the same; switching back and forth would only redraw it.
+    if summary is None or summary.as_of < page.as_of - 60:
+        return page
+    merged = Resource(_with_summary(page.data, summary.data), f"{page.digest}-{summary.digest}", "", summary.checked_at)
+    merged.as_of, merged.stale = summary.as_of, summary.stale or page.stale
+    return merged

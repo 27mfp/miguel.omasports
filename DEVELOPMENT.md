@@ -54,7 +54,7 @@ miguel.omasports/
 │   ├── http_pool.py       # Keep-alive HTTPS with host allowlist, byte and time limits
 │   ├── cache.py           # SQLite: resources, snapshots, crest index
 │   ├── security.py        # Private paths, allowlisted hosts and tools
-│   └── providers/         # espn.py, f1.py (Jolpica, ESPN, OpenF1), fotmob.py
+│   └── providers/         # espn.py, f1.py (Jolpica, ESPN, OpenF1), fotmob.py, football_scores.py (ESPN)
 ├── NetworkProcess.qml, SecureProcess.qml, RetryTimer.qml, secure_io.py # v1.5 process boundary, kept under test
 ├── manifest.json          # Omarchy plugin manifest
 ├── package.json           # Dev scripts only (private, zero runtime dependencies)
@@ -296,7 +296,7 @@ omarchy-restart-shell
 4. **Anti-Spoiler Concealment**: every surface that can show a result goes through `service.isMatchScoreHidden(match)`, including the palette, ticker, tooltips and F1 winners. `service.toggleRevealScore(matchId)` reveals one match.
 
 5. **API Rate Limits**: `worker/resources.py` enforces the floors, and a forced refresh does not go below them.
-   - **FotMob**: match pages **20 s**; league and team pages **60 s**, because their edge copy can be up to an hour old. The live score comes from `/match/<id>`; the `pageUrl` in the payload is shared by every meeting of the two teams. `/api/*` is disallowed by robots.txt: do not use it.
+   - **FotMob**: match pages **20 s**; league and team pages **60 s**, because their edge copy can be up to an hour old. The edge keeps a live match page for 10 minutes (`s-maxage=600`, measured 2026-12-28), so `ResourceCache` waits for `s-maxage - Age` (at most 10 minutes) before asking again. A round reports the age of the oldest live score it shows. Live scores come from ESPN's `soccer/all` scoreboard (**20 s**, one request per New York day, `football_scores.py`), matched by kickoff and both team names; a match it does not know falls back to `/match/<id>`, for followed teams and, while the panel is open, up to four others; the rest keep the newest copy already read. An open match card also reads ESPN's `summary?event=<id>` (**20 s**) from 90 minutes before kickoff until FotMob's page has the final result; `_with_summary` replaces only events, possession, shots on target, goals per player and a missing lineup, and events only when their goals add up to the score. In FotMob's payload `pageUrl` is shared by every meeting of the two teams. `/api/*` is disallowed by robots.txt: do not use it.
    - **F1 (Jolpica, OpenF1, ESPN)**: **20 s**.
    - **ESPN (NBA, NFL, MLB, NHL)**: **15 s**.
    - Each resource is reused until it can have changed: a schedule expires at the next kickoff, and only live matches are polled.

@@ -46,7 +46,7 @@ See [the changelog](CHANGELOG.md) for full `2.0.0` release notes and [RUNNING.md
 
 | Sport | Coverage | Provider(s) |
 | --- | --- | --- |
-| Football | 100+ leagues & cups, live timelines, momentum, xG shotmaps, lineups, standings | [FotMob](https://www.fotmob.com/) |
+| Football | 100+ leagues & cups, live timelines, momentum, xG shotmaps, lineups, standings | [FotMob](https://www.fotmob.com/), live scores, events and stats from [ESPN](https://www.espn.com/) where covered |
 | Formula 1 | Live running order & sessions, full calendar, driver/constructor standings, post-session tire stints | [ESPN F1](https://www.espn.com/) · [Jolpica](https://api.jolpi.ca/ergast/f1/) · [OpenF1](https://openf1.org/) |
 | NBA | Live games, quarter linescores, leaders, conference standings, news | [ESPN](https://www.espn.com/) |
 | NFL | Live 100-yd drive state, Red Zone, timeouts, win probability, AFC/NFC standings | [ESPN](https://www.espn.com/) |

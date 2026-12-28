@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import re
 import socket
 import threading
 import time
@@ -29,6 +30,9 @@ MAX_MEMORY_RESOURCES = 64
 FAILURE_BACKOFF = 60.0
 KICKOFF_LEAD = 120.0
 OVERDUE_WINDOW = 3 * 3600.0
+MAX_EDGE_WAIT = 600.0
+
+_S_MAXAGE_RE = re.compile(r"\bs-maxage=(\d{1,8})\b")
 
 Ttl = Callable[[Any, float], float]
 
@@ -38,13 +42,15 @@ class ProviderUnavailable(RuntimeError):
 
 
 class Resource:
-    __slots__ = ("checked_at", "data", "digest", "etag", "stale")
+    __slots__ = ("as_of", "checked_at", "data", "digest", "etag", "next_at", "stale")
 
     def __init__(self, data: Any, digest: str, etag: str, checked_at: float) -> None:
         self.data = data
         self.digest = digest
         self.etag = etag
         self.checked_at = checked_at
+        self.as_of = checked_at  # when the provider's edge made this copy
+        self.next_at = 0.0  # no request can return a newer copy before this
         self.stale = False
 
 
@@ -60,7 +66,7 @@ def dated(matches: Iterable[dict[str, Any]], source: Resource) -> list[dict[str,
     """Mark live matches with the time of their score when its source stopped answering."""
     if not source.stale:
         return list(matches)
-    return [{**m, "asOf": source.checked_at} if m.get("status") == "live" else m for m in matches]
+    return [{**m, "asOf": source.as_of} if m.get("status") == "live" else m for m in matches]
 
 
 def parse_time(value: Any) -> float | None:
@@ -86,6 +92,14 @@ def schedule_ttl(matches: Iterable[dict[str, Any]], now: float, cap: float = 900
             return 0.0
         ttl = min(ttl, start - KICKOFF_LEAD - now)
     return max(60.0, ttl)
+
+
+def edge_copy(headers: dict[str, str]) -> tuple[float, float]:
+    """Age of a shared-cache copy, and how long that cache keeps serving the same one."""
+    lifetime = _S_MAXAGE_RE.search(headers.get("cache-control", ""))
+    raw_age = headers.get("age", "")
+    age = float(raw_age) if raw_age.isascii() and raw_age.isdigit() and len(raw_age) < 9 else 0.0
+    return age, min(max(0.0, float(lifetime[1]) - age), MAX_EDGE_WAIT) if lifetime else 0.0
 
 
 def fixed_ttl(seconds: float) -> Ttl:
@@ -155,6 +169,8 @@ class ResourceCache:
                 # A lifetime counts from the fetch; what is left of it now sets the retry pace.
                 wait = max(floor, ttl(entry.data, entry.checked_at)) if entry else floor
                 backoff = max(floor, min(ttl(entry.data, now) if entry else FAILURE_BACKOFF, FAILURE_BACKOFF))
+            if entry:
+                wait = max(wait, entry.next_at - entry.checked_at)
             if entry and not entry.stale and 0 <= now - entry.checked_at < wait:
                 return entry
             if 0 <= now - self._failures.get(url, 0.0) < backoff:
@@ -187,15 +203,19 @@ class ResourceCache:
                 if entry:
                     # Replaced, not mutated: another round may be reading it.
                     stale = Resource(entry.data, entry.digest, entry.etag, entry.checked_at)
+                    stale.as_of = entry.as_of
                     stale.stale = True
                     self._remember(url, stale)
                     return stale
                 return None
             self._failures.pop(url, None)
             fresh = Resource(data, digest, etag, now)
+            age, same_for = edge_copy(headers)
+            fresh.as_of, fresh.next_at = now - age, now + same_for
             self._remember(url, fresh)
             if self._store:
-                self._store.put_resource(url, text, etag, now)
+                # Dated by the copy, so a restart does not take it for a new one.
+                self._store.put_resource(url, text, etag, fresh.as_of)
             return fresh
 
 
