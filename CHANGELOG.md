@@ -6,7 +6,7 @@
 
 Measured against 2.0.0 with the same recorded provider responses:
 
-- **Requests:** each provider page is reused until it can have changed. With nothing live, polling drops from 420–480 to 24–40 requests per hour, and unchanged pages are revalidated with ETags instead of downloaded. A live football page is asked for again when FotMob can have a newer copy (about 6 times an hour instead of 180).
+- **Requests:** each provider page is reused until it can have changed. With nothing live, polling drops from 420–480 to 24–40 requests per hour, and unchanged pages are revalidated with ETags instead of downloaded. A live football page is asked for again when FotMob can have a newer copy (about 6 times an hour instead of 180). While a football match is on, one ESPN scoreboard request every 20 seconds covers every match, and each open match card adds one more.
 - **Refresh:** a football round that needed 2.6 s now takes 6 ms while its pages are still valid; the other sports go from 230–600 ms to about 1 ms. A first round is still bound by the network.
 - **Idle:** an open panel with nothing live no longer animates continuously (about 4% of a core before, 0% now).
 - **Startup:** the worker is ready in 35 ms instead of 69 ms and uses 12 MB instead of 18 MB.
