@@ -239,34 +239,36 @@ var F1_CIRCUITS = {
   }
 }
 
+// Venue names come first: a country or race name alone is ambiguous ("Spain" contains
+// "spa", "United States" hosts three rounds, Madrid took over the Spanish Grand Prix).
+var F1_CIRCUIT_KEYS = [
+  ["madring", null], ["madrid", null],
+  ["monza", "monza"], ["monaco", "monaco"], ["silverstone", "silverstone"],
+  ["spa-francorchamps", "spa"], ["francorchamps", "spa"], ["suzuka", "suzuka"],
+  ["interlagos", "interlagos"], ["paulo", "interlagos"],
+  ["spielberg", "spielberg"], ["red bull ring", "spielberg"],
+  ["miami", "miami"], ["vegas", "las_vegas"], ["austin", "austin"], ["americas", "austin"],
+  ["yas marina", "yas_marina"], ["abu dhabi", "yas_marina"],
+  ["bahrain", "bahrain"], ["sakhir", "bahrain"], ["jeddah", "jeddah"], ["saudi", "jeddah"],
+  ["melbourne", "melbourne"], ["albert park", "melbourne"], ["shanghai", "shanghai"],
+  ["imola", "imola"], ["emilia", "imola"], ["barcelona", "barcelona"], ["catalunya", "barcelona"],
+  ["montreal", "montreal"], ["montréal", "montreal"], ["villeneuve", "montreal"],
+  ["hungar", "hungaroring"], ["zandvoort", "zandvoort"], ["baku", "baku"], ["marina bay", "singapore"],
+  ["singapore", "singapore"], ["mexico", "mexico"], ["lusail", "lusail"], ["qatar", "lusail"],
+  ["portim", "portimao"], ["algarve", "portimao"],
+  ["italian", "monza"], ["british", "silverstone"], ["belgian", "spa"], ["japan", "suzuka"],
+  ["brazil", "interlagos"], ["austria", "spielberg"], ["australia", "melbourne"], ["chinese", "shanghai"],
+  ["canad", "montreal"], ["dutch", "zandvoort"], ["azerbaijan", "baku"], ["spanish", "barcelona"],
+  ["united states", "austin"], ["portug", "portimao"]
+]
+
+// Null when the venue has no outline here: no map is better than the wrong one.
 function circuitForRace(raceName, circuitName, locality, country) {
-  var hay = String((raceName || "") + " " + (circuitName || "") + " " + (locality || "") + " " + (country || "")).toLowerCase()
-  if (hay.indexOf("monza") !== -1 || hay.indexOf("italian") !== -1) return F1_CIRCUITS.monza
-  if (hay.indexOf("monaco") !== -1 || hay.indexOf("monte") !== -1) return F1_CIRCUITS.monaco
-  if (hay.indexOf("silverstone") !== -1 || hay.indexOf("british") !== -1) return F1_CIRCUITS.silverstone
-  if (hay.indexOf("spa") !== -1 || hay.indexOf("belgian") !== -1) return F1_CIRCUITS.spa
-  if (hay.indexOf("suzuka") !== -1 || hay.indexOf("japan") !== -1) return F1_CIRCUITS.suzuka
-  if (hay.indexOf("interlagos") !== -1 || hay.indexOf("paulo") !== -1 || hay.indexOf("brazil") !== -1) return F1_CIRCUITS.interlagos
-  if (hay.indexOf("spielberg") !== -1 || hay.indexOf("austria") !== -1 || hay.indexOf("red bull ring") !== -1) return F1_CIRCUITS.spielberg
-  if (hay.indexOf("austin") !== -1 || hay.indexOf("americas") !== -1 || hay.indexOf("united states") !== -1) return F1_CIRCUITS.austin
-  if (hay.indexOf("yas") !== -1 || hay.indexOf("abu dhabi") !== -1) return F1_CIRCUITS.yas_marina
-  if (hay.indexOf("bahrain") !== -1 || hay.indexOf("sakhir") !== -1) return F1_CIRCUITS.bahrain
-  if (hay.indexOf("jeddah") !== -1 || hay.indexOf("saudi") !== -1) return F1_CIRCUITS.jeddah
-  if (hay.indexOf("melbourne") !== -1 || hay.indexOf("albert") !== -1 || hay.indexOf("australia") !== -1) return F1_CIRCUITS.melbourne
-  if (hay.indexOf("shanghai") !== -1 || hay.indexOf("china") !== -1 || hay.indexOf("chinese") !== -1) return F1_CIRCUITS.shanghai
-  if (hay.indexOf("miami") !== -1) return F1_CIRCUITS.miami
-  if (hay.indexOf("imola") !== -1 || hay.indexOf("emilia") !== -1) return F1_CIRCUITS.imola
-  if (hay.indexOf("barcelona") !== -1 || hay.indexOf("catalunya") !== -1 || hay.indexOf("spanish") !== -1 || hay.indexOf("madrid") !== -1) return F1_CIRCUITS.barcelona
-  if (hay.indexOf("montreal") !== -1 || hay.indexOf("villeneuve") !== -1 || hay.indexOf("canad") !== -1) return F1_CIRCUITS.montreal
-  if (hay.indexOf("hungar") !== -1) return F1_CIRCUITS.hungaroring
-  if (hay.indexOf("zandvoort") !== -1 || hay.indexOf("dutch") !== -1 || hay.indexOf("netherlands") !== -1) return F1_CIRCUITS.zandvoort
-  if (hay.indexOf("baku") !== -1 || hay.indexOf("azerbaijan") !== -1) return F1_CIRCUITS.baku
-  if (hay.indexOf("singapore") !== -1 || hay.indexOf("marina bay") !== -1) return F1_CIRCUITS.singapore
-  if (hay.indexOf("mexico") !== -1 || hay.indexOf("rodr") !== -1) return F1_CIRCUITS.mexico
-  if (hay.indexOf("vegas") !== -1) return F1_CIRCUITS.las_vegas
-  if (hay.indexOf("qatar") !== -1 || hay.indexOf("lusail") !== -1) return F1_CIRCUITS.lusail
-  if (hay.indexOf("portim") !== -1 || hay.indexOf("portug") !== -1 || hay.indexOf("lisbo") !== -1) return F1_CIRCUITS.portimao
-  return F1_CIRCUITS.monza
+  var hay = [raceName, circuitName, locality, country].join(" ").toLowerCase()
+  for (var i = 0; i < F1_CIRCUIT_KEYS.length; i++) {
+    if (hay.indexOf(F1_CIRCUIT_KEYS[i][0]) !== -1) return F1_CIRCUITS[F1_CIRCUIT_KEYS[i][1]] || null
+  }
+  return null
 }
 
 // F1 Constructor official livery accent colors (3px vertical bars in standings & tower).

@@ -14,129 +14,82 @@ Item {
   property var service: null
   property bool twoColumn: true
   property bool newsOnly: false
-  property int cursorIndex: -1
-  property string expandedMatchId: ""
 
   Theme { id: theme; userReduceMotion: !!(root.service && root.service.reduceMotion) }
 
   readonly property var allMatches: root.service ? root.service.allMatches : []
-  readonly property var heroMatch: (!root.newsOnly && root.service && root.service.showSpotlight) ? root.service.featuredMatch : null
+  readonly property var heroMatch: (root.service && root.service.showSpotlight) ? root.service.featuredMatch : null
 
   readonly property var filteredMatches: {
     var base = Fmt.dedupeMatches(root.allMatches, root.heroMatch ? root.heroMatch.id : "")
     var sec = root.service ? root.service.scheduleSubSection : "all"
+    // The F1 calendar reads as a season; everything else starts at what matters now.
+    if (sec === "recent" || !root.service || root.service.activeSport !== "f1") base = Fmt.byRelevance(base)
     if (sec === "upcoming") return base.filter(function(m) { return m.status === "upcoming" || m.status === "live" })
     if (sec === "recent") return base.filter(function(m) { return m.status === "finished" })
     return base
   }
 
+  readonly property real scrollY: newsOnly ? newsList.contentY - newsList.originY : scheduleList.scrollY
+
+  // The keyboard drives whichever list is on screen.
   function moveCursor(delta) {
-    if (filteredMatches.length === 0) return
-    cursorIndex = Math.max(0, Math.min(filteredMatches.length - 1, cursorIndex + delta))
-    scheduleList.positionViewAtIndex(cursorIndex, ListView.Contain)
+    if (!root.newsOnly) { scheduleList.moveCursor(delta); return }
+    if (newsList.count === 0) return
+    newsList.currentIndex = Math.max(0, Math.min(newsList.count - 1, newsList.currentIndex + delta))
+    newsList.positionViewAtIndex(newsList.currentIndex, ListView.Contain)
   }
 
   function activateCursor() {
-    if (cursorIndex < 0 || cursorIndex >= filteredMatches.length) return
-    var id = String(filteredMatches[cursorIndex].id || "")
-    expandedMatchId = (expandedMatchId === id) ? "" : id
+    if (!root.newsOnly) scheduleList.activateCursor()
+    else if (newsList.currentIndex >= 0) openNews(newsList.model[newsList.currentIndex])
   }
 
-  // ---- MODE A: SCHEDULE LISTVIEW (Virtualized + Deduplicated Hero) --------
-  ListView {
+  function openNews(item) {
+    if (root.service && item && item.url) root.service.openExternalUrl(item.url)
+  }
+
+  // ---- MODE A: SCHEDULE (Virtualized + Deduplicated Hero) -----------------
+  MatchList {
     id: scheduleList
     visible: !root.newsOnly
     anchors.fill: parent
-    clip: true
-    spacing: 0
-    boundsBehavior: Flickable.StopAtBounds
-    model: root.filteredMatches
-
-    header: Item {
-      width: scheduleList.width
-      implicitHeight: headerCol.implicitHeight
-      height: implicitHeight
-      onHeightChanged: Qt.callLater(function() { scheduleList.positionViewAtBeginning() })
-
-      ColumnLayout {
-        id: headerCol
-        anchors.left: parent.left; anchors.right: parent.right
-        spacing: Style.space(8)
-
-        MatchSpotlight {
-          visible: !!root.heroMatch
-          Layout.fillWidth: true
-          Layout.topMargin: Style.space(8)
-          service: root.service
-          match: root.heroMatch
-          expanded: !!(root.service && root.service.spotlightExpanded)
-          twoColumn: root.twoColumn
-        }
-
-        // Inline subtle section filter row
-        RowLayout {
-          visible: root.allMatches.length > 1
-          Layout.fillWidth: true
-          Layout.topMargin: Style.space(2)
-          spacing: Style.space(6)
-
-          PlainText {
-            text: (root.service && root.service.activeSport === "f1") ? "SEASON CALENDAR" : "MORE MATCHES"
-            color: theme.subtleText
-            font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true
-            Layout.fillWidth: true
-          }
-
-          Repeater {
-            model: [{ id: "all", label: "All" }, { id: "upcoming", label: "Upcoming" }, { id: "recent", label: "Results" }]
-            delegate: Rectangle {
-              required property var modelData
-              readonly property bool sel: root.service && root.service.scheduleSubSection === modelData.id
-              implicitHeight: Style.space(18); implicitWidth: sLbl.implicitWidth + Style.space(8); radius: 3
-              color: sel ? theme.elevatedColor : "transparent"
-              PlainText { id: sLbl; anchors.centerIn: parent; text: modelData.label; color: sel ? Commons.Color.accent : theme.subtleText; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: sel }
-              MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.scheduleSubSection = modelData.id }
-            }
-          }
-        }
-      }
-    }
-
-    delegate: MatchRow {
-      required property var modelData
-      required property int index
-      width: scheduleList.width
-      service: root.service
-      match: modelData
-      focused: index === root.cursorIndex
-      expanded: root.expandedMatchId === String(modelData && modelData.id || "")
-      onToggleExpand: {
-        var id = String(modelData && modelData.id || "")
-        root.expandedMatchId = (root.expandedMatchId === id) ? "" : id
-      }
-    }
-
-    Item {
-      visible: !root.heroMatch && root.filteredMatches.length === 0
-      anchors.centerIn: parent
-      width: parent.width - Style.space(24); height: Style.space(60)
-      PlainText {
-        anchors.centerIn: parent
-        text: (root.service && root.service.loading) ? "Loading live broadcast slate…" : "No fixtures scheduled in this window"
-        color: theme.mutedText
-        font.family: Style.font.family; font.pixelSize: Style.font.bodySmall
-      }
+    service: root.service
+    twoColumn: root.twoColumn
+    heroMatch: root.newsOnly ? null : root.heroMatch
+    heroExpanded: !!(root.service && root.service.spotlightExpanded)
+    matches: root.newsOnly ? [] : root.filteredMatches
+    listHeader: root.allMatches.length > 1 ? sectionFilter : null
+    emptyIcon: root.service ? root.service.activeSport : "football"
+    emptyText: {
+      if (root.filteredMatches.length > 0 || (root.heroMatch && root.allMatches.length <= 1)) return ""
+      return root.allMatches.length > 0 ? "No matches in this section" : "No fixtures scheduled in this window"
     }
   }
 
-  // Subtle bottom fade when more rows lie below the viewport (prevents sliced-row edge artifacts)
-  Rectangle {
-    visible: !root.newsOnly && scheduleList.contentHeight > scheduleList.height + 2 && (scheduleList.contentY + scheduleList.height < scheduleList.contentHeight - 2)
-    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-    height: Style.space(22)
-    gradient: Gradient {
-      GradientStop { position: 0.0; color: "transparent" }
-      GradientStop { position: 1.0; color: Commons.Color.background }
+  Component {
+    id: sectionFilter
+    RowLayout {
+      spacing: Style.space(6)
+
+      PlainText {
+        text: (root.service && root.service.activeSport === "f1") ? "SEASON CALENDAR" : "MORE MATCHES"
+        color: theme.subtleText
+        font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true
+        Layout.fillWidth: true
+      }
+
+      Repeater {
+        model: [{ id: "all", label: "All" }, { id: "upcoming", label: "Upcoming" }, { id: "recent", label: "Results" }]
+        delegate: Rectangle {
+          required property var modelData
+          readonly property bool sel: root.service && root.service.scheduleSubSection === modelData.id
+          implicitHeight: Style.space(18); implicitWidth: sLbl.implicitWidth + Style.space(8); radius: 3
+          color: sel ? theme.elevatedColor : "transparent"
+          PlainText { id: sLbl; anchors.centerIn: parent; text: modelData.label; color: sel ? Commons.Color.accent : theme.subtleText; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: sel }
+          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.scheduleSubSection = modelData.id }
+        }
+      }
     }
   }
 
@@ -151,13 +104,17 @@ Item {
     boundsBehavior: Flickable.StopAtBounds
     model: (root.service && root.service.leagueNews) ? root.service.leagueNews : []
 
+    currentIndex: -1
+    onCountChanged: currentIndex = -1 // a ListView selects its first row when the model arrives
+
     delegate: Rectangle {
       required property var modelData
+      required property int index
       width: newsList.width
       implicitHeight: nCol.implicitHeight + Style.space(14)
       radius: theme.subtleRadius(6)
-      color: nMa.containsMouse ? theme.elevatedColor : theme.surfaceColor
-      border.width: 1; border.color: theme.hairlineColor
+      color: (nMa.containsMouse || index === newsList.currentIndex) ? theme.elevatedColor : theme.surfaceColor
+      border.width: 1; border.color: index === newsList.currentIndex ? Commons.Color.accent : theme.hairlineColor
 
       ColumnLayout {
         id: nCol
@@ -182,14 +139,17 @@ Item {
       }
       MouseArea {
         id: nMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-        onClicked: if (root.service && modelData.url) root.service.openExternalUrl(modelData.url)
+        onClicked: root.openNews(modelData)
       }
     }
 
     PlainText {
       visible: newsList.count === 0
       anchors.centerIn: parent
-      text: "No headlines available for this league"
+      width: parent.width - Style.space(32); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+      text: root.service && !root.service.showNewsWire
+        ? "The news wire is turned off in Settings"
+        : Fmt.listStateText(root.service, "No headlines available for this league")
       color: theme.mutedText
       font.family: Style.font.family; font.pixelSize: Style.font.bodySmall
     }

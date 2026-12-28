@@ -4,6 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import "../SportsModel.js" as Model
 import "../assets/SportsAtlas.js" as Atlas
+import "../stores/Formatters.js" as Fmt
 import ".."
 
 // Broadcast Standings Table:
@@ -32,12 +33,21 @@ ColumnLayout {
     return groupNames.length > 0 ? groupNames[0] : ""
   }
   readonly property var rows: activeGroup && standingsMap[activeGroup] ? standingsMap[activeGroup] : []
-  readonly property int leaderPts: rows.length > 0 ? (parseInt(rows[0].pts, 10) || 0) : 0
+  readonly property real leaderPts: rows.length > 0 ? points(rows[0]) : 0
+
+  readonly property bool showForm: isFootball && twoColumn && rows.some(function(r) { return !!(r.form && r.form.length > 0) })
+
+  // F1 half points are real ("12.5 PTS").
+  function points(row) { return parseFloat(row.pts) || 0 }
+
+  function moveCursor(delta) {
+    stList.contentY = Math.max(0, Math.min(Math.max(0, stList.contentHeight - stList.height), stList.contentY + delta * Style.space(60)))
+  }
 
   spacing: Style.space(6)
 
   // Group / Conference / Drivers-Constructors selector strip
-  RowLayout {
+  Flow {
     visible: root.groupNames.length > 1
     Layout.fillWidth: true
     Layout.topMargin: Style.space(8)
@@ -61,14 +71,14 @@ ColumnLayout {
           color: active ? Commons.Color.accent : theme.mutedText
           font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: active
         }
-        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.standingsGroup = modelData }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.setStandingsGroup(modelData) }
       }
     }
-    Item { Layout.fillWidth: true }
   }
 
   // Proportional Table Header (GridLayout — never clips at 1.5x or 2x!)
   GridLayout {
+    visible: root.rows.length > 0
     Layout.fillWidth: true
     Layout.topMargin: root.groupNames.length > 1 ? Style.space(2) : Style.space(8)
     Layout.leftMargin: Style.space(6)
@@ -83,7 +93,7 @@ ColumnLayout {
     PlainText { visible: root.isFootball; text: "P"; color: theme.subtleText; Layout.preferredWidth: Style.space(22); horizontalAlignment: Text.AlignRight; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
     PlainText { visible: root.isFootball; text: "W-D-L"; color: theme.subtleText; Layout.preferredWidth: Style.space(46); horizontalAlignment: Text.AlignRight; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
     PlainText { visible: root.isFootball; text: "GD"; color: theme.subtleText; Layout.preferredWidth: Style.space(28); horizontalAlignment: Text.AlignRight; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
-    PlainText { visible: root.isFootball && root.twoColumn; text: "FORM"; color: theme.subtleText; Layout.preferredWidth: Style.space(48); horizontalAlignment: Text.AlignHCenter; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
+    PlainText { visible: root.showForm; text: "FORM"; color: theme.subtleText; Layout.preferredWidth: Style.space(48); horizontalAlignment: Text.AlignHCenter; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
 
     // F1 columns: TEAM/WINS, GAP, PTS
     PlainText { visible: root.isF1; text: "WINS"; color: theme.subtleText; Layout.preferredWidth: Style.space(32); horizontalAlignment: Text.AlignRight; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
@@ -97,7 +107,7 @@ ColumnLayout {
     PlainText { text: root.isF1 || root.isFootball || root.sport === "nhl" ? "PTS" : "GB"; color: Commons.Color.accent; Layout.preferredWidth: Style.space(42); horizontalAlignment: Text.AlignRight; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
   }
 
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hairlineColor }
+  Rectangle { visible: root.rows.length > 0; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hairlineColor }
 
   // Virtualized Standings ListView
   ListView {
@@ -109,14 +119,23 @@ ColumnLayout {
     boundsBehavior: Flickable.StopAtBounds
     model: root.rows
 
+    PlainText {
+      visible: root.rows.length === 0
+      anchors.centerIn: parent
+      width: parent.width - Style.space(32); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+      text: Fmt.listStateText(root.service, "No standings published for this competition")
+      color: theme.mutedText
+      font.family: Style.font.family; font.pixelSize: Style.font.bodySmall
+    }
+
     delegate: Item {
       id: stRow
       required property var modelData
       required property int index
 
-      readonly property bool isFav: !!(root.service && Model.isStandingsRowFavorite(modelData, root.service.selectedTeamIds, root.sport))
-      readonly property int ptsInt: parseInt(modelData.pts, 10) || 0
-      readonly property int gapPts: Math.max(0, root.leaderPts - ptsInt)
+      readonly property bool isFav: !!(root.service && Model.isStandingsRowFavorite(modelData, root.service.selectedTeamIds, ""))
+      readonly property real pointsNum: root.points(modelData)
+      readonly property real gapPts: Math.max(0, root.leaderPts - pointsNum)
       readonly property color railColor: {
         if (root.isF1) return theme.colorFromHex(Atlas.constructorColor(modelData.teamId || modelData.teamName || modelData.id), Commons.Color.accent)
         if (modelData.zone === "europe") return theme.zoneColor
@@ -199,8 +218,10 @@ ColumnLayout {
         }
         // Inline 5-dot Form Strip
         RowLayout {
-          visible: root.isFootball && root.twoColumn
+          visible: root.showForm
           Layout.preferredWidth: Style.space(48)
+          Layout.minimumWidth: Style.space(48)
+          Layout.maximumWidth: Style.space(48)
           Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
           spacing: Style.space(3)
           Repeater {
@@ -247,7 +268,7 @@ ColumnLayout {
         // Points / Games Behind column
         PlainText {
           text: root.isF1
-            ? String(ptsInt)
+            ? String(pointsNum)
             : (root.isFootball || root.sport === "nhl" ? String(modelData.pts || "0") : String(modelData.gb || "–"))
           color: Commons.Color.foreground
           Layout.preferredWidth: Style.space(42); horizontalAlignment: Text.AlignRight

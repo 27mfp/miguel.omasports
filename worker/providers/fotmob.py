@@ -12,13 +12,36 @@ exposes already-fetched FotMob match detail structures:
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import re
-from typing import Any
+import time
+from typing import TYPE_CHECKING, Any
 
-from worker.http_pool import KeepAliveHTTPSPool
-from worker.security import DATA_HOSTS
+from worker.providers.football_scores import LIVE_FIELDS, fetch_scores, fetch_summary, find_match
+from worker.resources import (
+    KICKOFF_LEAD,
+    OVERDUE_WINDOW,
+    ProviderUnavailable,
+    Resource,
+    ResourceCache,
+    dated,
+    parse_time,
+    round_result,
+    schedule_ttl,
+)
+
+if TYPE_CHECKING:
+    from concurrent.futures import ThreadPoolExecutor
+
+POLL_FLOOR = 20.0
+# League and team pages are edge-cached for up to an hour, so polling them faster
+# than this only returns the same copy; match pages carry the live score.
+PAGE_FLOOR = 60.0
+MAX_LIVE_PAGES = 4
+GOAL_LEAD = 240  # a match page with more goals than ESPN counts as this much newer: ESPN was seen 160 s late
+NOT_STARTED_GRACE = 600.0
+LINEUP_LEAD = 90 * 60.0  # lineups come out about an hour before kickoff
+STATUS_ORDER = {"upcoming": 0, "live": 1, "finished": 2, "cancelled": 2}
 
 MAX_HTML_BYTES = 4 * 1024 * 1024
 FOTMOB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -56,13 +79,10 @@ def _as_bool(v: Any) -> bool:
     return v is True or v == "true"
 
 
-def _clean_page_url(url: Any) -> str:
-    s = str(url or "").strip()
-    if not s:
-        return ""
-    if s.startswith("/"):
-        return s.split("#", 1)[0]
-    return ""
+def _match_page(match_id: Any) -> str:
+    """Page of one match; `pageUrl` in the payload is shared by every meeting of two teams."""
+    clean = str(match_id or "")
+    return f"/match/{clean}" if clean.isdigit() else ""
 
 
 def extract_page_props(raw: str | bytes | dict[str, Any]) -> dict[str, Any]:
@@ -180,7 +200,7 @@ def parse_match(raw: dict[str, Any], league: dict[str, str]) -> dict[str, Any]:
         "statusReason": str(reason.get("short") or ""),
         "liveTime": lt_short if lt_short else ("LIVE" if state == "live" else ""),
         "time": str(status.get("utcTime") or ""),
-        "pageUrl": _clean_page_url(raw.get("pageUrl")),
+        "pageUrl": _match_page(raw.get("id")) if raw.get("pageUrl") else "",
     }
 
 
@@ -203,7 +223,7 @@ def parse_standings(props: dict[str, Any]) -> list[dict[str, Any]]:
     data = _as_dict(table_block.get("data"))
     table_values = _as_dict(data.get("table"))
     rows = _as_list(table_values.get("all"))
-    team_form_map = _as_dict(data.get("teamForm"))
+    team_form_map = _as_dict(table_block.get("teamForm") or data.get("teamForm"))
 
     zone_by_idx: dict[int, str] = {}
     for entry in _as_list(data.get("legend")):
@@ -272,7 +292,7 @@ def parse_league_page(raw: str | bytes, requested_id: str) -> dict[str, Any] | N
     return {"league": league, "matches": matches, "standings": parse_standings(props)}
 
 
-def parse_team_page(raw: str | bytes, requested_team_id: str) -> list[dict[str, Any]]:
+def parse_team_page(raw: str | bytes, requested_team_id: str) -> list[dict[str, Any]] | None:
     props = extract_page_props(raw)
     team_data: dict[str, Any] = {}
     fixtures = _as_dict(props.get("fixtures"))
@@ -282,7 +302,7 @@ def parse_team_page(raw: str | bytes, requested_team_id: str) -> list[dict[str, 
         fallback = _as_dict(props.get("fallback"))
         team_data = _as_dict(fallback.get(f"team-{requested_team_id}"))
     if not team_data:
-        return []
+        return None
     all_fix = _as_dict(_as_dict(team_data.get("fixtures")).get("allFixtures"))
     raw_list = _as_list(all_fix.get("fixtures"))
     matches: list[dict[str, Any]] = []
@@ -321,6 +341,8 @@ def _parse_events(content: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             min_str = f"{min_str}+{e['overloadTime']}"
         player_obj = _as_dict(e.get("player"))
         player = str(e.get("nameStr") or player_obj.get("name") or player_obj.get("fullName") or "Player")
+        if player == "<TBD>":  # a goal is listed before its scorer is known
+            player = "Player"
         is_home = bool(e.get("isHome"))
 
         if etype == "Goal":
@@ -514,7 +536,8 @@ def _parse_lineup_side(side_raw: Any) -> dict[str, Any]:
 
 def _parse_lineup(content: dict[str, Any]) -> dict[str, Any] | None:
     lineup = _as_dict(content.get("lineup"))
-    if not lineup:
+    # Until the teams announce theirs, FotMob sends a guess or the previous eleven.
+    if not lineup or lineup.get("lineupType") in {"predicted", "lastStarting11"}:
         return None
     home_side = _parse_lineup_side(lineup.get("homeTeam"))
     away_side = _parse_lineup_side(lineup.get("awayTeam"))
@@ -533,7 +556,7 @@ def _parse_form(content: dict[str, Any]) -> dict[str, list[str]]:
     return {"home": home, "away": away}
 
 
-def parse_match_detail_bundle(raw: str | bytes) -> dict[str, Any]:
+def parse_match_detail_bundle(raw: str | bytes | dict[str, Any]) -> dict[str, Any]:
     props = extract_page_props(raw)
     content = _as_dict(props.get("content"))
     facts = _as_dict(content.get("matchFacts"))
@@ -581,7 +604,10 @@ def parse_match_detail_bundle(raw: str | bytes) -> dict[str, Any]:
     )
     details["hasPendingVAR"] = has_pending_var
 
+    live = parse_match({"status": status}, {})
     return {
+        "live": {key: live[key] for key in (*LIVE_FIELDS, "time")},
+        "teams": [str(_as_dict(team).get("name") or "") for team in teams[:2]],
         "details": details,
         "events": _parse_events(content),
         "form": _parse_form(content),
@@ -593,12 +619,121 @@ def parse_match_detail_bundle(raw: str | bytes) -> dict[str, Any]:
     }
 
 
+def _get_page(resources: ResourceCache, path: str, parse: Any, ttl: Any, floor: float, force: bool) -> Resource | None:
+    return resources.get(
+        f"https://www.fotmob.com{path}",
+        parse,
+        ttl=ttl,
+        floor=floor,
+        force=force,
+        max_bytes=MAX_HTML_BYTES,
+        timeout=14.0,
+        user_agent=FOTMOB_UA,
+    )
+
+
+def _parse_detail_page(raw: bytes) -> dict[str, Any] | None:
+    props = extract_page_props(raw)
+    return parse_match_detail_bundle({"props": {"pageProps": props}}) if props.get("header") else None
+
+
+def _detail_ttl(bundle: dict[str, Any], now: float) -> float:
+    live = bundle["live"]
+    return 3600.0 if STATUS_ORDER[live["status"]] == 2 else schedule_ttl([live], now, 300.0)
+
+
+def _get_detail(resources: ResourceCache, path: str, force: bool = False) -> Resource | None:
+    return _get_page(resources, path, _parse_detail_page, _detail_ttl, POLL_FLOOR, force)
+
+
+def _goals(live: dict[str, Any]) -> int:
+    return _to_int(live["homeScore"]) + _to_int(live["awayScore"])
+
+
+def _overlay_live_scores(
+    resources: ResourceCache,
+    executor: ThreadPoolExecutor,
+    matches: dict[str, dict[str, Any]],
+    sources: dict[str, Resource],
+    followed: set[str],
+    visible: bool,
+) -> tuple[list[Resource | None], list[float]]:
+    """Replace the hour-old state of matches in play with the newest one available.
+
+    ESPN's scoreboard covers most of them with one request. The others use their own
+    FotMob page. `sources` is the page each match came from. Returns the pages read and
+    the time of every live score shown.
+    """
+    now = time.time()
+    due: list[dict[str, Any]] = []
+    for match in matches.values():
+        start = parse_time(match["time"])
+        in_window = start is not None and now - OVERDUE_WINDOW <= start <= now + KICKOFF_LEAD
+        if match["pageUrl"] and (match["status"] == "live" or (match["status"] == "upcoming" and in_window)):
+            due.append(match)
+
+    def is_followed(match: dict[str, Any]) -> bool:
+        return bool({match["home"]["id"], match["away"]["id"]} & followed)
+
+    due.sort(key=lambda m: not is_followed(m))
+    boards = fetch_scores(resources, executor, due) if due else []
+
+    found: dict[str, list[tuple[dict[str, Any], Resource]]] = {match["id"]: [] for match in due}
+    pages: list[tuple[dict[str, Any], Any]] = []
+    for match in due:
+        cached = resources.peek(f"https://www.fotmob.com{match['pageUrl']}")
+        if cached and STATUS_ORDER[cached.data["live"]["status"]] == 2:
+            matches[match["id"]] = {**match, **cached.data["live"]}
+            continue
+        answered = False
+        for board in boards:
+            row = find_match(match, board.data)
+            if row is None:
+                continue
+            score = row["live"]
+            found[match["id"]].append((score, board))
+            # Some competitions are listed but not followed live there.
+            late = match["status"] == "live" or now - (parse_time(match["time"]) or 0.0) > NOT_STARTED_GRACE
+            answered = not board.stale and (score["status"] != "upcoming" or not late)
+        if not answered and (is_followed(match) or (visible and len(pages) < MAX_LIVE_PAGES)):
+            pages.append((match, executor.submit(_get_detail, resources, match["pageUrl"])))
+        elif cached:
+            found[match["id"]].append((cached.data["live"], cached))
+
+    read = [(match, future.result()) for match, future in pages]
+    for match, page in read:
+        if page:
+            found[match["id"]].append((page.data["live"], page))
+    scored_at: list[float] = []
+    for match in due:
+        least = max(1, STATUS_ORDER[match["status"]])
+        usable = [c for c in found[match["id"]] if STATUS_ORDER[c[0]["status"]] >= least]
+        board_goals = max((_goals(live) for live, page in usable if page in boards), default=99)
+        ranked = [
+            (page.as_of + (GOAL_LEAD if page not in boards and _goals(live) > board_goals else 0), live, page)
+            for live, page in usable
+        ]
+        if match["status"] == "live":
+            own_page = sources[match["id"]]
+            ranked.append((own_page.as_of - 60, match, own_page))  # a whole league's page can lag its own date
+        if not ranked:
+            continue
+        _, score, source = max(ranked, key=lambda c: (STATUS_ORDER[c[1]["status"]], c[0]))
+        own = {k: v for k, v in match.items() if k != "asOf"}
+        matches[match["id"]] = dated([{**own, **score}], source)[0]
+        if score["status"] == "live":
+            scored_at.append(source.as_of)
+    return [page for _, page in read], scored_at
+
+
 def fetch_football_round(
-    pool: KeepAliveHTTPSPool,
-    executor: concurrent.futures.ThreadPoolExecutor,
+    resources: ResourceCache,
+    executor: ThreadPoolExecutor,
     *,
     league_ids: list[str],
     team_ids: list[str],
+    visible: bool = False,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Fetch selected FotMob leagues + followed team pages in parallel."""
     clean_leagues = [str(lid) for lid in league_ids if str(lid).isdigit()][:6]
@@ -606,59 +741,125 @@ def fetch_football_round(
         clean_leagues = ["47"]
     clean_teams = [str(tid) for tid in team_ids if str(tid).isdigit()][:6]
 
-    def get_league(lid: str) -> tuple[str, dict[str, Any] | None]:
-        url = f"https://www.fotmob.com/leagues/{lid}/overview"
-        try:
-            _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=MAX_HTML_BYTES, timeout=14.0, user_agent=FOTMOB_UA)
-            return lid, parse_league_page(raw, lid)
-        except Exception:
-            return lid, None
-
-    def get_team(tid: str) -> list[dict[str, Any]]:
-        url = f"https://www.fotmob.com/teams/{tid}/overview"
-        try:
-            _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=MAX_HTML_BYTES, timeout=14.0, user_agent=FOTMOB_UA)
-            return parse_team_page(raw, tid)
-        except Exception:
-            return []
-
-    league_futs = [executor.submit(get_league, lid) for lid in clean_leagues]
-    team_futs = [executor.submit(get_team, tid) for tid in clean_teams]
+    league_futs = {
+        lid: executor.submit(
+            _get_page,
+            resources,
+            f"/leagues/{lid}/overview",
+            lambda raw, lid=lid: parse_league_page(raw, lid),
+            lambda page, now: schedule_ttl(page["matches"], now, 600.0),
+            PAGE_FLOOR,
+            force,
+        )
+        for lid in clean_leagues
+    }
+    team_futs = [
+        executor.submit(
+            _get_page,
+            resources,
+            f"/teams/{tid}/overview",
+            lambda raw, tid=tid: parse_team_page(raw, tid),
+            lambda matches, now: schedule_ttl(matches, now, 600.0),
+            PAGE_FLOOR,
+            force,
+        )
+        for tid in clean_teams
+    ]
 
     matches_by_id: dict[str, dict[str, Any]] = {}
+    sources: dict[str, Resource] = {}
     standings: dict[str, list[dict[str, Any]]] = {}
-    failed_leagues: list[str] = []
+    leagues = {lid: fut.result() for lid, fut in league_futs.items()}
+    teams = [fut.result() for fut in team_futs]
 
-    for fut in league_futs:
-        lid, parsed = fut.result()
-        if not parsed:
-            failed_leagues.append(lid)
+    for page in leagues.values():
+        if page is None:
             continue
-        lname = parsed["league"]["name"]
-        if parsed["standings"]:
-            standings[lname] = parsed["standings"]
-        for m in parsed["matches"]:
-            matches_by_id[m["id"]] = m
+        if page.data["standings"]:
+            standings[page.data["league"]["name"]] = page.data["standings"]
+        for m in dated(page.data["matches"], page):
+            matches_by_id[m["id"]], sources[m["id"]] = m, page
 
-    for team_fut in team_futs:
-        for m in team_fut.result():
+    for team in teams:
+        if team is None:
+            continue
+        for m in dated(team.data, team):
             existing = matches_by_id.get(m["id"])
-            if existing is None or (m["status"] == "live" and existing["status"] != "live"):
-                matches_by_id[m["id"]] = m
+            if existing is None or STATUS_ORDER[m["status"]] > STATUS_ORDER[existing["status"]]:
+                matches_by_id[m["id"]], sources[m["id"]] = m, team
 
-    matches = sorted(matches_by_id.values(), key=lambda x: str(x.get("time") or ""))
-    return {
-        "sport": "football",
-        "matches": matches,
-        "standings": standings,
-        "failedLeagues": failed_leagues,
-    }
+    live_pages, scored_at = _overlay_live_scores(
+        resources, executor, matches_by_id, sources, set(clean_teams), visible
+    )
+
+    body = round_result(
+        {
+            "sport": "football",
+            "matches": sorted(matches_by_id.values(), key=lambda x: str(x.get("time") or "")),
+            "standings": standings,
+            "failedLeagues": [lid for lid, page in leagues.items() if page is None or page.stale],
+        },
+        {"matches": [*leagues.values(), *teams, *live_pages]},
+        "matches",
+    )
+    # A score is as old as the copy it came from, not as the request that read it.
+    return {**body, "updatedAt": min(scored_at)} if scored_at else body
 
 
-def fetch_football_detail(pool: KeepAliveHTTPSPool, page_url: str) -> dict[str, Any] | None:
-    clean = _clean_page_url(page_url)
+def _with_summary(bundle: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    """The FotMob bundle with the parts ESPN renews faster; xG, momentum and shots stay."""
+    out = dict(bundle)
+    if summary["events"]:
+        out["events"] = summary["events"]
+    if summary["stats"]:
+        stats = bundle["stats"] or {}
+        out["stats"] = {**stats, **summary["stats"], "all": {**stats.get("all", {}), **summary["stats"]}}
+    if summary["lineup"]:
+        out["lineup"] = summary["lineup"]
+        if bundle["lineup"]:  # the same eleven, with ratings
+            scored = {
+                side: {p["shirt"]: p["goals"] for p in team["players"]} for side, team in summary["lineup"].items()
+            }
+            out["lineup"] = {
+                side: {
+                    **team,
+                    "players": [{**p, "goals": scored[side].get(p["shirt"], p["goals"])} for p in team["players"]],
+                }
+                for side, team in bundle["lineup"].items()
+            }
+    return out
+
+
+def fetch_football_detail(
+    resources: ResourceCache, executor: ThreadPoolExecutor, match_id: str, *, force: bool = False
+) -> Resource | None:
+    """Match page bundle, or None for a match that has no page.
+
+    While the page can be behind the match, ESPN's newer events, stats and lineup replace its own.
+    """
+    clean = _match_page(match_id)
     if not clean:
         return None
-    url = f"https://www.fotmob.com{clean}"
-    _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=MAX_HTML_BYTES, timeout=12.0, user_agent=FOTMOB_UA)
-    return parse_match_detail_bundle(raw)
+    page = _get_detail(resources, clean, force)
+    if page is None:
+        raise ProviderUnavailable("match page unreachable and nothing cached")
+    live, teams = page.data["live"], page.data.get("teams") or []
+    start = parse_time(live["time"])
+    in_window = start is not None and -LINEUP_LEAD <= time.time() - start <= OVERDUE_WINDOW
+    if STATUS_ORDER[live["status"]] == 2 or not in_window or len(teams) != 2:
+        return page
+    match = {"time": live["time"], "home": {"name": teams[0]}, "away": {"name": teams[1]}}
+    summary = fetch_summary(resources, executor, match, force)
+    # A page made this minute says the same; switching back and forth would only redraw it.
+    if summary is None or summary.as_of < page.as_of - 60:
+        return page
+    parts = dict(summary.data)
+    recent = summary.as_of < page.as_of + GOAL_LEAD
+    ahead = bool(recent and parts["events"] and len(page.data["events"]["goals"]) > len(parts["events"]["goals"]))
+    if ahead:
+        parts["events"] = {**parts["events"], "goals": page.data["events"]["goals"]}
+        parts["lineup"] = None if page.data["lineup"] else parts["lineup"]
+    rev = f"{page.digest}-{summary.digest}{'-ahead' if ahead else ''}"
+    merged = Resource(_with_summary(page.data, parts), rev, "", summary.checked_at)
+    merged.as_of, merged.stale = summary.as_of, summary.stale or page.stale
+    return merged

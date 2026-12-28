@@ -9,7 +9,7 @@
     <a href="#development">Development</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-2.0.0-38bdf8" alt="Version 2.0.0">
+    <img src="https://img.shields.io/badge/version-2.1.0-38bdf8" alt="Version 2.1.0">
     <img src="https://img.shields.io/badge/platform-Linux-f59e0b" alt="Linux">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT license"></a>
   </p>
@@ -40,13 +40,13 @@ A single persistent Python stdlib NDJSON worker (`worker/omasports_worker.py`) b
 - **Smart Time-Window Spoiler Vault & `.ics` Calendar Export** — Manual anti-spoiler shield (`S`) plus configurable time-window auto-hiding (`4h`/`8h`/`12h`/`24h`), per-match reveal, and atomic RFC 5545 `.ics` export.
 - **Proportional Standings & Theme Adaptivity** — `GridLayout` standings tables with left-rail zone stripes, 3px F1 constructor liveries, 5-dot football form strips, tabular numerals (`tnum`), Dark/Light palette adaptivity, and `Style.reduceMotion` support.
 
-See [the changelog](CHANGELOG.md) for full `2.0.0` release notes and [RUNNING.md](RUNNING.md) for local checkout instructions.
+See [the changelog](CHANGELOG.md) for full `2.1.0` release notes and [RUNNING.md](RUNNING.md) for local checkout instructions.
 
 ## Supported sports
 
 | Sport | Coverage | Provider(s) |
 | --- | --- | --- |
-| Football | 100+ leagues & cups, live timelines, momentum, xG shotmaps, lineups, standings | [FotMob](https://www.fotmob.com/) |
+| Football | 100+ leagues & cups, live timelines, momentum, xG shotmaps, lineups, standings | [FotMob](https://www.fotmob.com/), live scores, events and stats from [ESPN](https://www.espn.com/) where covered |
 | Formula 1 | Live running order & sessions, full calendar, driver/constructor standings, post-session tire stints | [ESPN F1](https://www.espn.com/) · [Jolpica](https://api.jolpi.ca/ergast/f1/) · [OpenF1](https://openf1.org/) |
 | NBA | Live games, quarter linescores, leaders, conference standings, news | [ESPN](https://www.espn.com/) |
 | NFL | Live 100-yd drive state, Red Zone, timeouts, win probability, AFC/NFC standings | [ESPN](https://www.espn.com/) |
@@ -111,11 +111,11 @@ Inside the panel:
 | `1`–`6` | Jump directly to Football, F1, NBA, NFL, MLB, or NHL |
 | `[` / `]` | Cycle across Matchday and all 6 sports |
 | `j` / `k` or `↑` / `↓` | Move cursor through matches |
-| `←` / `→` | Switch between Schedule, Live, Standings, and News |
+| `←` / `→` | Switch between Schedule, Live, and Standings (plus News for NBA, NFL, MLB, and NHL) |
 | `Enter` | Expand/collapse focused match details |
-| `/` | Open fuzzy Command Palette across all 6 sports |
+| `/` | Open the Command Palette across all 6 sports |
 | `s` | Toggle Anti-Spoiler Shield |
-| `h` | Toggle floating Matchday HUD |
+| `H` | Toggle floating Matchday HUD |
 | `r` | Refresh scores |
 | `Esc` | Close palette / settings / panel |
 

@@ -44,7 +44,7 @@ test("Persistent NDJSON worker runs under python3 -I -S, handles ping/cache-scan
 
   const ready = await nextMsg()
   assert.equal(ready.event, "ready")
-  assert.equal(ready.version, "2.0.0")
+  assert.equal(ready.version, "2.1.0")
 
   proc.stdin.write(JSON.stringify({ id: 1, op: "ping" }) + "\n")
   const ping = await nextMsg()
@@ -330,7 +330,7 @@ class F1EvilRedirectPool(KeepAliveHTTPSPool):
             return 302, {"location": "https://site.api.espn.com/leak"}, b""
         if parsed.hostname == "site.api.espn.com" and parsed.path == "/leak":
             self.leaked = True
-        return 200, {}, b"{}"
+        return 200, {}, b'{"MRData": {}, "events": []}'
 
 evil_pool = F1EvilRedirectPool()
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:

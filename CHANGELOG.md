@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.1.0 — 2026-12-28
+
+### Performance
+
+Measured against 2.0.0 with the same recorded provider responses:
+
+- **Requests:** each provider page is reused until it can have changed. With nothing live, polling drops from 420–480 to 24–40 requests per hour, and unchanged pages are revalidated with ETags instead of downloaded. A live football page is asked for again when FotMob can have a newer copy (about 6 times an hour instead of 180). While a football match is on, one ESPN scoreboard request every 20 seconds covers every match, and each open match card adds one more.
+- **Refresh:** a football round that needed 2.6 s now takes 6 ms while its pages are still valid; the other sports go from 230–600 ms to about 1 ms. A first round is still bound by the network.
+- **Idle:** an open panel with nothing live no longer animates continuously (about 4% of a core before, 0% now).
+- **Startup:** the worker is ready in 35 ms instead of 69 ms and uses 12 MB instead of 18 MB.
+
+### Fixed
+
+- Team crests from ESPN were always rejected, so NBA, NFL, MLB and NHL only showed monograms.
+- An outage, a bot wall or a partial failure no longer replaces good data with an empty schedule. The footer says when data is old and why.
+- Football live scores come from ESPN's scoreboard, renewed every few seconds, instead of a FotMob league page that can be an hour old. One request covers every match in play. Matches ESPN does not cover use FotMob, whose match pages are renewed every 10 minutes, and the footer shows the real age of the score. Goals, red cards, possession and shots on target in an open match card come from ESPN's match summary while the match is on, and so do lineups FotMob does not have yet; a goal FotMob publishes first is kept. xG, momentum, shot maps and player ratings still come from FotMob.
+- The Lineup tab no longer shows FotMob's predicted or previous eleven as if the teams had announced it.
+- Match details and links open the right match when two teams meet twice in a season.
+- F1: every race has its winner (the list stopped at the fifth race), the running order shows its constructors, half points survive, and unmapped circuits no longer borrow another circuit's drawing.
+- The command palette no longer reveals the F1 winner while spoilers are hidden, and upcoming US games no longer show a US Eastern time.
+- The bar icon is visible again: the shell hid the button because its icon is drawn, not text.
+- Palette search finds teams with or without accents, ignores scattered letters and lists live and nearest matches first.
+- After waking without a network, opening the panel or refreshing works as soon as the connection is back instead of a minute later.
+- Match lists start at what is live or next instead of the first match of the season, and rows show their day.
+- Football standings show recent form again.
+- Opening links works on every supported `xdg-open`.
+- Keyboard navigation, scroll position and the standings group behave the same in every view, and each sport remembers its group.
+- A corrupt cache is rebuilt, a killed worker restarts, and a hung request can no longer block the others or outlive its deadline.
+
+### Changed
+
+- The News tab only appears for the sports that have news.
+- NBA scoring runs flash in the Matchday HUD but do not send a notification for each basket.
+
 ## 2.0.0 — 2026-12-07
 
 ### Added

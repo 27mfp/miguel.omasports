@@ -71,7 +71,7 @@ function formatBarTicker(match, sport, antiSpoiler, f1Live) {
   if (!match) return ""
   var s = String(sport || match.sport || "football")
   if (s === "f1") {
-    if (f1Live && f1Live.runningOrder && f1Live.runningOrder.length > 0) {
+    if (!antiSpoiler && f1Live && f1Live.runningOrder && f1Live.runningOrder.length > 0) {
       var ldr = f1Live.runningOrder[0]
       var lapStr = f1Live.lap > 0 ? (" L" + f1Live.lap) : ""
       return (ldr.code || "P1") + " P1" + lapStr
@@ -96,7 +96,7 @@ function formatVerticalPill(match, sport, antiSpoiler, f1Live) {
   if (!match) return { top: "", bottom: "" }
   var s = String(sport || match.sport || "football")
   if (s === "f1") {
-    var code = (f1Live && f1Live.runningOrder && f1Live.runningOrder.length > 0) ? (f1Live.runningOrder[0].code || "P1") : "F1"
+    var code = (!antiSpoiler && f1Live && f1Live.runningOrder && f1Live.runningOrder.length > 0) ? (f1Live.runningOrder[0].code || "P1") : "F1"
     var lap = (f1Live && f1Live.lap > 0) ? ("L" + f1Live.lap) : "GP"
     return { top: code, bottom: lap }
   }
@@ -202,8 +202,13 @@ function buildMatchdayFeed(sportSnapshots, savedState, filterMode, nowMs) {
     }
   }
 
+  return byRelevance(items)
+}
+
+// Live first, then what comes next, then the latest results.
+function byRelevance(matches) {
   var rank = { live: 0, upcoming: 1, finished: 2, cancelled: 3 }
-  items.sort(function(a, b) {
+  return matches.slice().sort(function(a, b) {
     var ra = rank[a.status] !== undefined ? rank[a.status] : 9
     var rb = rank[b.status] !== undefined ? rank[b.status] : 9
     if (ra !== rb) return ra - rb
@@ -211,14 +216,29 @@ function buildMatchdayFeed(sportSnapshots, savedState, filterMode, nowMs) {
     var tb = Date.parse(String(b.time || "")) || 0
     return ra === 2 ? (tb - ta) : (ta - tb)
   })
-  return items
 }
 
-function relativeAgeText(dateVal) {
+// "" for today, otherwise the local day a row belongs to: "28 Dec".
+function rowDay(time, nowMs) {
+  var t = new Date(String(time || ""))
+  if (isNaN(t.getTime()) || t.toDateString() === new Date(Number(nowMs) || Date.now()).toDateString()) return ""
+  return t.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()]
+}
+
+// The providers' own text for a scheduled game is a US clock ("12/28 - 7:00 PM EST").
+function matchStateText(match, dateText, hidden) {
+  if (!match) return ""
+  if (match.status === "live") return match.liveTime || "LIVE"
+  if (match.status === "upcoming") return dateText
+  var reason = hidden ? "" : String(match.statusReason || "")
+  return (reason || (match.status === "finished" ? "Final" : "Cancelled")) + " · " + dateText
+}
+
+function relativeAgeText(dateVal, nowMs) {
   if (!dateVal) return "Just now"
   var ts = dateVal instanceof Date ? dateVal.getTime() : Number(dateVal)
   if (!isFinite(ts) || ts <= 0) return "Syncing"
-  var sec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  var sec = Math.max(0, Math.floor(((Number(nowMs) || Date.now()) - ts) / 1000))
   if (sec < 5) return "now"
   if (sec < 60) return sec + "s"
   var min = Math.floor(sec / 60)
@@ -226,14 +246,79 @@ function relativeAgeText(dateVal) {
   return Math.floor(min / 60) + "h"
 }
 
-function fuzzyMatch(query, haystack) {
-  var q = String(query || "").trim().toLowerCase()
-  if (!q) return true
-  var h = String(haystack || "").toLowerCase()
-  if (h.indexOf(q) !== -1) return true
-  var qi = 0
-  for (var i = 0; i < h.length && qi < q.length; i++) {
-    if (h.charAt(i) === q.charAt(qi)) qi++
+// Lower case without accents, so "maritimo" finds "Marítimo".
+function searchText(value) {
+  return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+}
+
+// Every word of the query has to appear somewhere in the text.
+function searchMatch(query, haystack) {
+  var h = searchText(haystack)
+  return searchText(query).split(/\s+/).every(function(word) { return h.indexOf(word) !== -1 })
+}
+
+// Live, then closest to now: a season of old results must not fill a short list.
+function nearestFirst(items, nowMs) {
+  function distance(item) {
+    if (item.match.status === "live") return -1
+    var ts = Date.parse(item.match.time)
+    return isFinite(ts) ? Math.abs(ts - nowMs) : Infinity
   }
-  return qi === q.length
+  return items.slice().sort(function(a, b) {
+    var da = distance(a), db = distance(b)
+    return da === db ? 0 : da - db
+  })
+}
+
+// What an empty list says: loading and failures never read as "nothing scheduled".
+function listStateText(service, emptyText) {
+  if (!service || !emptyText) return ""
+  if (service.loading) return "Loading…"
+  if (service.errorMessage) return String(service.errorMessage)
+  return service.fetchedOnce ? emptyText : "Loading…"
+}
+
+// "Q3", "P2", "OT", "2OT" or "SO" for a zero-based linescore column.
+function periodLabel(sport, index, statusReason) {
+  var regulation = sport === "nhl" ? 3 : 4
+  if (index < regulation) return (sport === "nhl" ? "P" : "Q") + (index + 1)
+  var extra = index - regulation + 1
+  if (sport === "nhl" && extra === 2 && /\bSO\b/i.test(String(statusReason || ""))) return "SO"
+  return extra === 1 ? "OT" : extra + "OT"
+}
+
+function lineScore(match, side, index) {
+  var line = match && match.linescores && match.linescores[side]
+  var value = line ? line[index] : null
+  return value === null || value === undefined ? "–" : String(value)
+}
+
+function f1Key(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_")
+}
+
+// Followed F1 ids are Jolpica slugs ("max_verstappen", "rb"); the live tower carries ESPN
+// driver names ("Max Verstappen") and a team from either source ("rb", "Racing Bulls").
+function f1RowFollowed(row, ids) {
+  if (!row || !Array.isArray(ids)) return false
+  var driver = f1Key(row.driverName || row.shortName)
+  var team = f1Key(row.constructorId || row.constructorName)
+  if (team === "rb") team = "racing_bulls"
+  for (var i = 0; i < ids.length; i++) {
+    var id = f1Key(ids[i])
+    if (!id) continue
+    if (id === "rb") id = "racing_bulls"
+    if (("_" + driver + "_").indexOf("_" + id + "_") !== -1) return true
+    if (team && (team === id || team.indexOf(id + "_") === 0)) return true
+  }
+  return false
+}
+
+// The live tower describes one Grand Prix; other calendar rows must not borrow it.
+function f1LiveForRace(f1Live, race) {
+  if (!f1Live || !race) return null
+  if (race.status === "live") return f1Live
+  var event = f1Key(f1Live.eventName)
+  var name = f1Key(race.raceName)
+  return event && name && event.indexOf(name) !== -1 ? f1Live : null
 }

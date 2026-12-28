@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import qs.Commons
 import qs.Commons as Commons
+import "../stores/Formatters.js" as Fmt
 import ".."
 
 // MLB Broadcast Diamond & Win-Probability Stage (Shape.CurveRenderer):
@@ -25,8 +26,14 @@ Item {
   readonly property int balls: sit ? Math.min(4, Math.max(0, Number(sit.balls || 0))) : 0
   readonly property int strikes: sit ? Math.min(3, Math.max(0, Number(sit.strikes || 0))) : 0
   readonly property int outs: sit ? Math.min(3, Math.max(0, Number(sit.outs || 0))) : 0
-  readonly property real homeWinProb: sit && Number(sit.homeWinProb) >= 0 ? Number(sit.homeWinProb) : -1
-  readonly property real awayWinProb: sit && Number(sit.awayWinProb) >= 0 ? Number(sit.awayWinProb) : (homeWinProb >= 0 ? (100 - homeWinProb) : -1)
+  readonly property real homeWinProb: sit && sit.homeWinProb !== null && Number(sit.homeWinProb) >= 0 ? Number(sit.homeWinProb) : -1
+  readonly property real awayWinProb: sit && sit.awayWinProb !== null && Number(sit.awayWinProb) >= 0 ? Number(sit.awayWinProb) : (homeWinProb >= 0 ? (100 - homeWinProb) : -1)
+
+  // Away bats first, so its line can be one inning longer than the home one.
+  readonly property int innings: {
+    var lines = root.match && root.match.linescores
+    return lines ? Math.max((lines.home || []).length, (lines.away || []).length) : 0
+  }
 
   implicitHeight: col.implicitHeight
   height: implicitHeight
@@ -38,6 +45,7 @@ Item {
     spacing: Style.space(8)
 
     RowLayout {
+      visible: !!root.sit && !root.scoreHidden // bases and count only exist while the game is on
       Layout.fillWidth: true
       spacing: Style.space(12)
 
@@ -192,7 +200,7 @@ Item {
 
     // Inning Linescore Strip (compact tabular grid)
     Rectangle {
-      visible: !root.scoreHidden && root.match && root.match.linescores && root.match.linescores.home && root.match.linescores.home.length > 0
+      visible: !root.scoreHidden && root.innings > 0
       Layout.fillWidth: true
       implicitHeight: lineGrid.implicitHeight + Style.space(8)
       radius: theme.subtleRadius(5)
@@ -205,7 +213,7 @@ Item {
           Layout.fillWidth: true; spacing: Style.space(4)
           PlainText { text: "INN"; color: theme.subtleText; Layout.preferredWidth: Style.space(34); font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: true }
           Repeater {
-            model: (root.match && root.match.linescores && root.match.linescores.home) ? root.match.linescores.home.length : 0
+            model: root.innings
             delegate: PlainText {
               required property int index
               text: String(index + 1); color: theme.subtleText; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
@@ -218,10 +226,10 @@ Item {
           Layout.fillWidth: true; spacing: Style.space(4)
           PlainText { text: (root.match && root.match.away ? (root.match.away.abbr || root.match.away.shortName) : "AWY"); color: Commons.Color.foreground; Layout.preferredWidth: Style.space(34); font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true }
           Repeater {
-            model: (root.match && root.match.linescores && root.match.linescores.away) ? root.match.linescores.away : []
+            model: root.innings
             delegate: PlainText {
-              required property var modelData
-              text: modelData === null || modelData === undefined ? "·" : String(modelData); color: theme.mutedText; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+              required property int index
+              text: Fmt.lineScore(root.match, "away", index); color: theme.mutedText; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
               font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
             }
           }
@@ -231,10 +239,10 @@ Item {
           Layout.fillWidth: true; spacing: Style.space(4)
           PlainText { text: (root.match && root.match.home ? (root.match.home.abbr || root.match.home.shortName) : "HOM"); color: Commons.Color.foreground; Layout.preferredWidth: Style.space(34); font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true }
           Repeater {
-            model: (root.match && root.match.linescores && root.match.linescores.home) ? root.match.linescores.home : []
+            model: root.innings
             delegate: PlainText {
-              required property var modelData
-              text: modelData === null || modelData === undefined ? "·" : String(modelData); color: theme.mutedText; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+              required property int index
+              text: Fmt.lineScore(root.match, "home", index); color: theme.mutedText; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
               font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
             }
           }

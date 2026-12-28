@@ -7,22 +7,26 @@ Architecture:
     1) Linux PR_SET_PDEATHSIG(SIGTERM) via ctypes.CDLL(None)
     2) Blocking stdin EOF loop exits cleanly in <1 ms when parent dies
     3) Explicit {"op":"shutdown"} NDJSON command flushes SQLite & closes sockets
-- Bounded ThreadPoolExecutor(max_workers=6) + keep-alive HTTPSConnection pool
+- One bounded executor per layer (requests -> resources) + keep-alive
+  HTTPSConnection pool: a layer only ever waits on the next one, never on itself
+- HTTP, TLS and thread pools load after "ready", so startup only pays for SQLite
 - SQLite WAL cache (~/.cache/omarchy-omasports/cache.sqlite) for instant SWR
   sport switches (<2 ms) and indexed crest scans (<2 ms).
 """
 
 from __future__ import annotations
 
-import concurrent.futures
+import contextlib
 import ctypes
+import hashlib
 import json
 import os
 import signal
 import sys
 import threading
 import time
-from typing import Any
+import traceback
+from typing import TYPE_CHECKING, Any
 
 # Under `python3 -I -S`, Python does not add the script's directory to sys.path.
 # Add ONLY the verified parent directory of this file so `import worker.*` works
@@ -32,10 +36,6 @@ if _PACKAGE_ROOT not in sys.path:
     sys.path.insert(0, _PACKAGE_ROOT)
 
 from worker.cache import SportsCache  # noqa: E402
-from worker.http_pool import KeepAliveHTTPSPool  # noqa: E402
-from worker.providers.espn import ESPN_SPORTS, fetch_espn_round  # noqa: E402
-from worker.providers.f1 import fetch_f1_round  # noqa: E402
-from worker.providers.fotmob import fetch_football_detail, fetch_football_round  # noqa: E402
 from worker.security import (  # noqa: E402
     CREST_HOSTS,
     CREST_MAX_BYTES,
@@ -53,8 +53,18 @@ from worker.security import (  # noqa: E402
     validate_png,
 )
 
+if TYPE_CHECKING:
+    from concurrent.futures import Future, ThreadPoolExecutor
+
+    from worker.http_pool import KeepAliveHTTPSPool
+    from worker.resources import ResourceCache
+
 PR_SET_PDEATHSIG = 1
 MAX_REQUEST_LINE_BYTES = 512 * 1024
+SPORTS = ("football", "f1", "nba", "nfl", "mlb", "nhl")
+INLINE_OPS = frozenset(
+    {"ping", "state-read", "state-write", "snapshot-get", "cache-scan", "export-ics", "open-url", "notify"}
+)
 
 
 def _arm_parent_death_signal() -> None:
@@ -69,17 +79,47 @@ def _arm_parent_death_signal() -> None:
 
 
 class WorkerDaemon:
+    # Built by _start_network(), off the startup path.
+    _pool: KeepAliveHTTPSPool
+    _resources: ResourceCache
+    _requests: ThreadPoolExecutor
+    _fetches: ThreadPoolExecutor
+    _crests: ThreadPoolExecutor
+
     def __init__(self) -> None:
-        self._pool = KeepAliveHTTPSPool()
         self._cache = SportsCache()
-        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix="omasports")
+        self._network_lock = threading.Lock()
+        self._network_ready = False
+        self._stored_revs: dict[str, str] = {}
         self._write_lock = threading.Lock()
         self._shutdown_event = threading.Event()
 
+    def _start_network(self) -> None:
+        with self._network_lock:
+            if self._network_ready:
+                return
+            from concurrent.futures import ThreadPoolExecutor
+
+            from worker.http_pool import KeepAliveHTTPSPool
+            from worker.resources import ResourceCache
+
+            self._pool = KeepAliveHTTPSPool()
+            self._resources = ResourceCache(self._pool, self._cache)
+            self._requests = ThreadPoolExecutor(6, "request")
+            self._fetches = ThreadPoolExecutor(8, "fetch")
+            self._crests = ThreadPoolExecutor(4, "crest")
+            self._network_ready = True
+
+    def submit(self, req: dict[str, Any]) -> Future[None]:
+        self._start_network()
+        return self._requests.submit(self._run_request, req)
+
     def close(self) -> None:
         self._shutdown_event.set()
-        self._executor.shutdown(wait=False, cancel_futures=True)
-        self._pool.close()
+        if self._network_ready:
+            for executor in (self._requests, self._fetches, self._crests):
+                executor.shutdown(wait=False, cancel_futures=True)
+            self._pool.close()
         self._cache.close()
 
     def _emit(self, payload: dict[str, Any]) -> None:
@@ -126,58 +166,48 @@ class WorkerDaemon:
 
     def _handle_fetch_sport(self, req: dict[str, Any]) -> dict[str, Any]:
         sport = str(req.get("sport") or "football").lower()
+        force = bool(req.get("force", False))
+        if sport not in SPORTS:
+            raise SecurityError(f"unsupported sport: {sport}")
         if sport == "football":
+            from worker.providers.fotmob import fetch_football_round
+
             result = fetch_football_round(
-                self._pool,
-                self._executor,
+                self._resources,
+                self._fetches,
                 league_ids=[str(x) for x in (req.get("leagueIds") or ["47"])],
                 team_ids=[str(x) for x in (req.get("teamIds") or [])],
-            )
-        elif sport in ESPN_SPORTS:
-            result = fetch_espn_round(
-                self._pool,
-                self._executor,
-                sport_code=sport,
-                include_news=bool(req.get("includeNews", True)),
+                visible=bool(req.get("visible", False)),
+                force=force,
             )
         elif sport == "f1":
+            from worker.providers.f1 import fetch_f1_round
+
             token = str(req.get("openf1Token") or "") if req.get("openf1TokenEnabled") else ""
-            result = fetch_f1_round(self._pool, self._executor, openf1_token=token)
+            result = fetch_f1_round(self._resources, self._fetches, openf1_token=token, force=force)
         else:
-            raise SecurityError(f"unsupported sport: {sport}")
+            from worker.providers.espn import fetch_espn_round
 
-        result["updatedAt"] = time.time()
-        self._cache.put_snapshot(sport, result)
-        if result.get("standings"):
-            self._cache.put_standings(sport, result["standings"])
-        return result
+            result = fetch_espn_round(
+                self._resources,
+                self._fetches,
+                sport_code=sport,
+                include_news=bool(req.get("includeNews", True)),
+                force=force,
+            )
 
-    def _handle_fetch_matchday(self, req: dict[str, Any]) -> dict[str, Any]:
-        sports_cfg = req.get("sports")
-        if not isinstance(sports_cfg, dict) or not sports_cfg:
-            return {"sports": {}, "updatedAt": time.time()}
-
-        futs: dict[str, concurrent.futures.Future[dict[str, Any]]] = {}
-        for sport, cfg in list(sports_cfg.items())[:6]:
-            if sport not in {"football", "f1", "nba", "nfl", "mlb", "nhl"}:
-                continue
-            sub_req = dict(cfg) if isinstance(cfg, dict) else {}
-            sub_req["sport"] = sport
-            sub_req.setdefault("includeNews", False)
-            futs[sport] = self._executor.submit(self._handle_fetch_sport, sub_req)
-
-        out: dict[str, Any] = {}
-        for sport, fut in futs.items():
-            try:
-                out[sport] = fut.result()
-            except Exception as exc:
-                cached = self._cache.get_snapshot(sport)
-                if cached:
-                    cached["stale"] = True
-                    out[sport] = cached
-                else:
-                    out[sport] = {"sport": sport, "matches": [], "error": type(exc).__name__}
-        return {"sports": out, "updatedAt": time.time()}
+        freshness = {key: result.pop(key) for key in ("updatedAt", "stale", "failed")}
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        result["rev"] = rev = hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()[:16]
+        if not freshness["stale"]:
+            changed = self._stored_revs.get(sport) != rev
+            snapshot = f'{encoded[:-1]},"rev":"{rev}"}}' if changed else None
+            self._cache.put_snapshot(sport, snapshot, freshness["updatedAt"])
+            self._stored_revs[sport] = rev
+        if req.get("rev") == rev:
+            # The UI already holds this content: spare it the parse and the rebinding.
+            result = {"sport": sport, "unchanged": True, "rev": rev}
+        return {**result, **freshness}
 
     def _dispatch(self, req: dict[str, Any]) -> Any:
         op = str(req.get("op") or "")
@@ -214,7 +244,7 @@ class WorkerDaemon:
                 except Exception:
                     return k, False
 
-            futs = [self._executor.submit(run_one, it) for it in items[:64]]
+            futs = [self._crests.submit(run_one, it) for it in items[:64]]
             for fut in futs:
                 k, ok = fut.result()
                 if k:
@@ -225,20 +255,16 @@ class WorkerDaemon:
             return {"sport": sport, "snapshot": self._cache.get_snapshot(sport)}
         if op == "fetch-sport":
             return self._handle_fetch_sport(req)
-        if op == "fetch-matchday":
-            return self._handle_fetch_matchday(req)
         if op == "fetch-detail":
+            from worker.providers.fotmob import fetch_football_detail
+
             match_id = str(req.get("matchId") or "")
-            page_url = str(req.get("pageUrl") or "")
-            force = bool(req.get("force", False))
-            if match_id and not force:
-                cached = self._cache.get_match_detail(match_id, max_age_sec=90.0)
-                if cached is not None:
-                    return {"matchId": match_id, "bundle": cached, "cached": True}
-            bundle = fetch_football_detail(self._pool, page_url)
-            if match_id and bundle is not None:
-                self._cache.put_match_detail(match_id, bundle)
-            return {"matchId": match_id, "bundle": bundle, "cached": False}
+            page = fetch_football_detail(self._resources, self._fetches, match_id, force=bool(req.get("force", False)))
+            if page is None:
+                return {"matchId": match_id, "bundle": None}
+            if req.get("rev") == page.digest:
+                return {"matchId": match_id, "unchanged": True, "rev": page.digest, "stale": page.stale}
+            return {"matchId": match_id, "bundle": page.data, "rev": page.digest, "stale": page.stale}
         if op == "export-ics":
             path = export_ics_event(
                 event_id=str(req.get("eventId") or "match"),
@@ -271,7 +297,7 @@ class WorkerDaemon:
 
     def serve_forever(self) -> int:
         # Emit ready event so Service.qml knows the worker is live immediately.
-        self._emit({"event": "ready", "pid": os.getpid(), "version": "2.0.0"})
+        self._emit({"event": "ready", "pid": os.getpid(), "version": "2.1.0"})
         for raw_line in sys.stdin:
             if self._shutdown_event.is_set():
                 break
@@ -293,28 +319,37 @@ class WorkerDaemon:
                 self._emit({"id": req.get("id"), "ok": True, "data": {"shutdown": True}})
                 break
             # Fast synchronous ops run inline (<2 ms); network/batch ops fan out on the pool.
-            if req.get("op") in {"ping", "state-read", "state-write", "snapshot-get", "cache-scan", "export-ics", "open-url", "notify"}:
+            if req.get("op") in INLINE_OPS:
                 self._run_request(req)
             else:
-                self._executor.submit(self._run_request, req)
+                self.submit(req)
         return 0
 
 
 def main() -> int:
     _arm_parent_death_signal()
-    daemon = WorkerDaemon()
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
-        daemon.close()
+        # Only unwind: the interrupted frame may hold the locks close() needs.
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)
 
+    daemon = WorkerDaemon()
+    code = 1
     try:
-        return daemon.serve_forever()
+        code = daemon.serve_forever()
+    except SystemExit:
+        code = 0
+    except Exception:
+        traceback.print_exc()
     finally:
-        daemon.close()
+        with contextlib.suppress(Exception):
+            daemon.close()
+        # Executor threads are joined at interpreter exit; one stuck in a request
+        # would keep an orphan alive until its timeout.
+        os._exit(code)
 
 
 if __name__ == "__main__":

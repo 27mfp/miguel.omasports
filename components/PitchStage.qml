@@ -13,18 +13,83 @@ import "../stores/Formatters.js" as Formatters
 Item {
   id: root
 
+  property var service: null
   property var match: null
-  property var details: null      // { stadium, halftimeScore, hasPendingVAR, ... }
-  property var events: null       // { goals: [{minute, minuteNum, player, assist, isHome}], redCards: [...] }
-  property var stats: null        // { possession:[h,a], xG:[h,a], shotsOnTarget:[h,a], all, firstHalf, secondHalf }
-  property var momentum: []       // [{ minute, value }] (-100..+100)
-  property var shotmap: []        // [{ x, y, xG, isGoal, isHome, minute, player }]
-  property var lineup: null       // { home: { formation, players: [...] }, away: { formation, players: [...] } }
   property bool scoreHidden: false
   property string activeSubTab: "overview" // "overview" | "momentum" | "lineup"
   property string statsPeriod: "all"       // "all" | "firstHalf" | "secondHalf"
 
-  Theme { id: theme }
+  readonly property string matchId: root.match ? String(root.match.id || "") : ""
+  readonly property string pageUrl: root.match ? String(root.match.pageUrl || "") : ""
+  readonly property var bundle: (root.service && root.service.matchBundles[root.matchId]) || null
+  readonly property var details: root.bundle ? root.bundle.details : null     // { stadium, halftimeScore, hasPendingVAR, ... }
+  readonly property var events: root.bundle ? root.bundle.events : null       // { goals: [{minute, minuteNum, player, assist, isHome}], redCards: [...] }
+  readonly property var stats: root.bundle ? root.bundle.stats : null         // { possession:[h,a], xG:[h,a], shotsOnTarget:[h,a], all, firstHalf, secondHalf }
+  readonly property var momentum: (root.bundle && root.bundle.momentum) || [] // [{ minute, value }] (-100..+100)
+  readonly property var shotmap: (root.bundle && root.bundle.shotmap) || []   // [{ x, y, xG, isGoal, isHome, minute, player }]
+  readonly property var lineup: root.bundle ? root.bundle.lineup : null       // { home: { formation, players: [...] }, away: {...} }
+  readonly property bool hasLineup: !!(root.lineup && (teamPlayers("home").length > 0 || teamPlayers("away").length > 0))
+  readonly property bool hasEvents: !!(root.events && ((root.events.goals && root.events.goals.length > 0) || (root.events.redCards && root.events.redCards.length > 0)))
+
+  Theme { id: theme; userReduceMotion: !!(root.service && root.service.reduceMotion) }
+
+  function teamPlayers(side) {
+    var team = root.lineup ? root.lineup[side] : null
+    return (team && team.players) ? team.players.slice(0, 11) : []
+  }
+
+  // The stage owns its detail subscription, so every host only passes service + match.
+  // Nothing is requested while the score is hidden.
+  property var _watched: null
+  function syncWatch() {
+    var want = root.service && !root.scoreHidden && root.matchId && root.pageUrl
+    if (_watched && want && _watched.service === root.service && _watched.id === root.matchId) return
+    var previous = _watched
+    _watched = want ? { service: root.service, id: root.matchId } : null
+    if (previous && previous.service) previous.service.watchDetail(previous.id, false)
+    if (_watched) _watched.service.watchDetail(_watched.id, true)
+  }
+  onServiceChanged: syncWatch()
+  onMatchIdChanged: syncWatch()
+  onPageUrlChanged: syncWatch()
+  onScoreHiddenChanged: syncWatch()
+  Component.onCompleted: syncWatch()
+  Component.onDestruction: if (_watched && _watched.service) _watched.service.watchDetail(_watched.id, false)
+
+  // One line for every state in which the active tab has nothing to draw.
+  readonly property string statusText: {
+    if (root.scoreHidden) return "Match details are hidden with the score."
+    var state = root.bundle ? String(root.bundle.state || "ready") : ""
+    var upcoming = !!(root.match && root.match.status === "upcoming")
+    if (state === "loading") return "Loading match details…"
+    if (state === "unavailable") return "Match details are unavailable right now."
+    if (!root.pageUrl && !root.bundle) return "No details published for this match."
+    if (root.activeSubTab === "lineup") {
+      if (root.hasLineup) return ""
+      return upcoming ? "Lineups are published about an hour before kickoff." : "No lineup published for this match."
+    }
+    var empty = root.activeSubTab === "momentum"
+      ? (root.momentum.length === 0 && root.shotmap.length === 0)
+      : (root.statRows.length === 0 && !root.hasEvents)
+    if (!empty) return ""
+    return upcoming ? "Stats appear once the match starts." : "No stats published for this match."
+  }
+
+  readonly property var statRows: {
+    var s = root.activeStats
+    if (!s) return []
+    var rows = []
+    if (s.possession) rows.push({ label: "Possession", h: s.possession[0] + "%", a: s.possession[1] + "%", ratio: (Number(s.possession[0]) || 50) / 100.0 })
+    if (s.xG) {
+      var hx = parseFloat(s.xG[0]) || 0, ax = parseFloat(s.xG[1]) || 0
+      rows.push({ label: "Expected Goals (xG)", h: String(s.xG[0]), a: String(s.xG[1]), ratio: (hx + ax) > 0 ? hx / (hx + ax) : 0.5 })
+    }
+    if (s.shotsOnTarget) {
+      var hs = Number(s.shotsOnTarget[0]) || 0, as_ = Number(s.shotsOnTarget[1]) || 0
+      rows.push({ label: "Shots on Target", h: String(hs), a: String(as_), ratio: (hs + as_) > 0 ? hs / (hs + as_) : 0.5 })
+    }
+    return rows
+  }
 
   implicitHeight: col.implicitHeight
   height: implicitHeight
@@ -32,6 +97,7 @@ Item {
   readonly property bool hasPendingVAR: !!(root.details && root.details.hasPendingVAR)
   readonly property int currentMinute: {
     var lt = String(root.match && root.match.liveTime || "")
+    if (lt.toUpperCase().indexOf("HT") !== -1) return 45
     var m = lt.match(/(\d+)/)
     if (m) return Math.min(95, Math.max(0, parseInt(m[1], 10)))
     return (root.match && root.match.status === "finished") ? 90 : 0
@@ -81,7 +147,7 @@ Item {
 
     // 0' - 45' - 90' Match Timeline Ribbon with exact minute ticks
     Item {
-      visible: !root.scoreHidden && (root.currentMinute > 0 || (root.events && ((root.events.goals && root.events.goals.length > 0) || (root.events.redCards && root.events.redCards.length > 0))))
+      visible: !root.scoreHidden && (root.currentMinute > 0 || root.hasEvents)
       Layout.fillWidth: true
       implicitHeight: Style.space(28)
 
@@ -237,26 +303,12 @@ Item {
 
       // Compact stat comparison bars (Possession, xG, Shots on Target)
       ColumnLayout {
-        visible: !!root.activeStats
+        visible: root.statRows.length > 0
         Layout.fillWidth: true
         spacing: Style.space(5)
 
         Repeater {
-          model: {
-            var s = root.activeStats
-            if (!s) return []
-            var rows = []
-            if (s.possession) rows.push({ label: "Possession", h: s.possession[0] + "%", a: s.possession[1] + "%", ratio: (Number(s.possession[0]) || 50) / 100.0 })
-            if (s.xG) {
-              var hx = parseFloat(s.xG[0]) || 0, ax = parseFloat(s.xG[1]) || 0
-              rows.push({ label: "Expected Goals (xG)", h: String(s.xG[0]), a: String(s.xG[1]), ratio: (hx + ax) > 0 ? hx / (hx + ax) : 0.5 })
-            }
-            if (s.shotsOnTarget) {
-              var hs = Number(s.shotsOnTarget[0]) || 0, as_ = Number(s.shotsOnTarget[1]) || 0
-              rows.push({ label: "Shots on Target", h: String(hs), a: String(as_), ratio: (hs + as_) > 0 ? hs / (hs + as_) : 0.5 })
-            }
-            return rows
-          }
+          model: root.statRows
           delegate: ColumnLayout {
             required property var modelData
             Layout.fillWidth: true
@@ -291,7 +343,7 @@ Item {
 
       // Goal scorers & red cards two-column strip
       RowLayout {
-        visible: !!(root.events && ((root.events.goals && root.events.goals.length > 0) || (root.events.redCards && root.events.redCards.length > 0)))
+        visible: root.hasEvents
         Layout.fillWidth: true
         spacing: Style.space(10)
 
@@ -353,6 +405,7 @@ Item {
 
       // Mirrored Momentum Bar Wave (home positive up in accent, away negative down in muted/positive)
       Rectangle {
+        visible: root.momentum.length > 0
         Layout.fillWidth: true
         implicitHeight: Style.space(40)
         radius: theme.subtleRadius(6)
@@ -406,6 +459,7 @@ Item {
       // Broadcast-Grade GPU Pitch xG Shotmap (Shape.CurveRenderer)
       Rectangle {
         id: shotmapCard
+        visible: root.shotmap.length > 0
         Layout.fillWidth: true
         implicitHeight: shotmapCol.implicitHeight + Style.space(12)
         radius: theme.subtleRadius(6)
@@ -858,93 +912,75 @@ Item {
       }
     }
 
-    // ---- SUB-TAB 3: TACTICAL FORMATION LINEUP -----------------------------
+    // ---- SUB-TAB 3: STARTING XI -------------------------------------------
     Rectangle {
-      visible: !root.scoreHidden && root.activeSubTab === "lineup"
+      visible: !root.scoreHidden && root.activeSubTab === "lineup" && root.hasLineup
       Layout.fillWidth: true
-      implicitHeight: Style.space(136)
+      implicitHeight: lineupRow.implicitHeight + Style.space(16)
       radius: theme.subtleRadius(6)
       color: theme.surfaceColor
       border.width: 1
       border.color: theme.hairlineColor
 
+      Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Style.space(8); width: 1; height: parent.height - Style.space(16)
+        color: theme.hairlineColor
+      }
+
       RowLayout {
-        anchors.fill: parent
+        id: lineupRow
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.margins: Style.space(8)
-        spacing: Style.space(10)
+        spacing: Style.space(20)
 
-        // Home XI column
-        ColumnLayout {
-          Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop; spacing: Style.space(3)
-          PlainText {
-            text: (root.match && root.match.home ? root.match.home.shortName : "HOME") + (root.lineup && root.lineup.home && root.lineup.home.formation ? " · " + root.lineup.home.formation : "")
-            color: Commons.Color.accent
-            font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
-          }
-          Repeater {
-            model: (root.lineup && root.lineup.home && root.lineup.home.players) ? root.lineup.home.players.slice(0, 6) : []
-            delegate: RowLayout {
-              required property var modelData
-              Layout.fillWidth: true; spacing: Style.space(4)
-              PlainText {
-                text: modelData.shirt || "•"; color: theme.subtleText; Layout.preferredWidth: Style.space(16)
-                font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
-              }
-              PlainText {
-                text: modelData.name + (modelData.goals > 0 ? " (G)" : ""); color: Commons.Color.foreground
-                Layout.fillWidth: true; elide: Text.ElideRight
-                font.family: Style.font.family; font.pixelSize: Style.font.caption
-              }
-              PlainText {
-                visible: !!modelData.rating
-                text: modelData.rating; color: theme.positiveColor
-                font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true; font.features: theme.tnumFeatures
-              }
+        Repeater {
+          model: ["home", "away"]
+          delegate: ColumnLayout {
+            id: teamCol
+            required property string modelData
+            readonly property color tone: modelData === "home" ? Commons.Color.accent : theme.positiveColor
+            readonly property var team: root.match ? root.match[modelData] : null
+            readonly property string formation: (root.lineup && root.lineup[modelData] && root.lineup[modelData].formation) || ""
+            Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop; spacing: Style.space(3)
+            PlainText {
+              Layout.fillWidth: true; elide: Text.ElideRight
+              text: ((teamCol.team && (teamCol.team.shortName || teamCol.team.name)) || teamCol.modelData.toUpperCase()) + (teamCol.formation ? " · " + teamCol.formation : "")
+              color: teamCol.tone
+              font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
             }
-          }
-        }
-
-        Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: theme.hairlineColor }
-
-        // Away XI column
-        ColumnLayout {
-          Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop; spacing: Style.space(3)
-          PlainText {
-            text: (root.match && root.match.away ? root.match.away.shortName : "AWAY") + (root.lineup && root.lineup.away && root.lineup.away.formation ? " · " + root.lineup.away.formation : "")
-            color: theme.positiveColor
-            font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
-          }
-          Repeater {
-            model: (root.lineup && root.lineup.away && root.lineup.away.players) ? root.lineup.away.players.slice(0, 6) : []
-            delegate: RowLayout {
-              required property var modelData
-              Layout.fillWidth: true; spacing: Style.space(4)
-              PlainText {
-                text: modelData.shirt || "•"; color: theme.subtleText; Layout.preferredWidth: Style.space(16)
-                font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
-              }
-              PlainText {
-                text: modelData.name + (modelData.goals > 0 ? " (G)" : ""); color: Commons.Color.foreground
-                Layout.fillWidth: true; elide: Text.ElideRight
-                font.family: Style.font.family; font.pixelSize: Style.font.caption
-              }
-              PlainText {
-                visible: !!modelData.rating
-                text: modelData.rating; color: theme.mutedText
-                font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true; font.features: theme.tnumFeatures
+            Repeater {
+              model: root.teamPlayers(teamCol.modelData)
+              delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true; spacing: Style.space(4)
+                PlainText {
+                  text: modelData.shirt || "•"; color: theme.subtleText; Layout.preferredWidth: Style.space(16)
+                  font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
+                }
+                PlainText {
+                  text: modelData.name + (modelData.goals > 0 ? " (G)" : ""); color: Commons.Color.foreground
+                  Layout.fillWidth: true; elide: Text.ElideRight
+                  font.family: Style.font.family; font.pixelSize: Style.font.caption
+                }
+                PlainText {
+                  visible: !!modelData.rating
+                  text: modelData.rating || ""; color: teamCol.tone
+                  font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true; font.features: theme.tnumFeatures
+                }
               }
             }
           }
         }
       }
+    }
 
-      PlainText {
-        visible: !root.lineup || (!root.lineup.home && !root.lineup.away)
-        anchors.centerIn: parent
-        text: "Lineups publish ~60m before kickoff"
-        color: theme.subtleText
-        font.family: Style.font.family; font.pixelSize: Style.font.caption
-      }
+    PlainText {
+      visible: text !== ""
+      Layout.fillWidth: true; wrapMode: Text.WordWrap
+      text: root.statusText || (root.bundle && root.bundle.stale ? "Showing the last details received." : "")
+      color: theme.subtleText
+      font.family: Style.font.family; font.pixelSize: Style.font.caption
     }
   }
 }

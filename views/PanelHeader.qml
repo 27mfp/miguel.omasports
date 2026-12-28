@@ -129,7 +129,7 @@ ColumnLayout {
           color: spoilBtn.on ? Util.alpha(theme.warningColor, 0.22) : (spoilMa.containsMouse ? theme.elevatedColor : "transparent")
           border.width: spoilBtn.on ? 1 : 0; border.color: Util.alpha(theme.warningColor, 0.6)
           VectorIcon { anchors.centerIn: parent; name: spoilBtn.on ? "eyeOff" : "eye"; iconSize: Style.space(13); color: spoilBtn.on ? theme.warningColor : theme.mutedText }
-          MouseArea { id: spoilMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.toggleSpoiler() }
+          MouseArea { id: spoilMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (root.service) root.service.togglePreference("antiSpoiler") }
         }
 
         // Matchday HUD toggle (H)
@@ -235,7 +235,7 @@ ColumnLayout {
           { idx: 1, label: "Live" },
           { idx: 2, label: "Standings" },
           { idx: 3, label: "News" }
-        ]
+        ].slice(0, root.service && root.service.hasNews ? 4 : 3)
         delegate: Item {
           required property var modelData
           readonly property bool active: root.tabIndex === modelData.idx

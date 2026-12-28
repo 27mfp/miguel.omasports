@@ -1,8 +1,8 @@
 """SQLite WAL cache for OmaSports snapshots, match details, and crest index.
 
 Provides:
-- Instant (<2 ms) SWR reads of normalized sport snapshots and standings
-- Persistent match-detail cache (lineup, momentum, shotmap, stats)
+- Instant (<2 ms) SWR reads of normalized sport snapshots
+- Persistent last good value of every provider resource (see resources.py)
 - Indexed crest scan using (mtime_ns, size) to avoid re-hashing 150+ PNGs
   on every shell startup while still re-validating any modified/unindexed file.
 """
@@ -21,6 +21,7 @@ from typing import Any
 from worker.security import (
     KEY_RE,
     MAX_CACHE_ENTRIES,
+    SecurityError,
     cache_root_dir,
     canonical_home,
     logos_cache_dir,
@@ -28,87 +29,113 @@ from worker.security import (
     validate_cached_crest,
 )
 
+SCHEMA_VERSION = 3
+RESOURCE_MAX_AGE = 7 * 86400
+
 
 class SportsCache:
-    """Thread-safe SQLite WAL cache under ~/.cache/omarchy-omasports/cache.sqlite."""
+    """Thread-safe SQLite WAL cache under ~/.cache/omarchy-omasports/cache.sqlite.
+
+    Everything here can be fetched again, so a damaged database is rebuilt and an
+    unusable one is replaced by memory; neither may stop the worker.
+    """
 
     def __init__(self, db_path: str | None = None) -> None:
         self._lock = threading.Lock()
-        if db_path is None:
-            fd = cache_root_dir()
-            os.close(fd)
-            db_path = os.path.join(canonical_home(), ".cache", "omarchy-omasports", "cache.sqlite")
-        self._db_path = db_path
-        self._conn = sqlite3.connect(self._db_path, timeout=5.0, check_same_thread=False)
-        with contextlib.suppress(OSError):
-            os.chmod(self._db_path, 0o600)
-        self._init_schema()
+        self._conn = self._open(db_path)
 
-    def _init_schema(self) -> None:
-        with self._lock:
-            cur = self._conn.cursor()
-            cur.execute("PRAGMA journal_mode=WAL")
-            cur.execute("PRAGMA synchronous=NORMAL")
-            cur.execute("PRAGMA temp_store=MEMORY")
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS snapshots (
-                    sport TEXT PRIMARY KEY,
-                    payload_json TEXT NOT NULL,
-                    updated_at REAL NOT NULL,
-                    etag TEXT NOT NULL DEFAULT ''
+    @classmethod
+    def _open(cls, db_path: str | None) -> sqlite3.Connection:
+        try:
+            if db_path is None:
+                os.close(cache_root_dir())
+                db_path = os.path.join(canonical_home(), ".cache", "omarchy-omasports", "cache.sqlite")
+            try:
+                return cls._connect(db_path)
+            except sqlite3.OperationalError:
+                raise
+            except sqlite3.DatabaseError:
+                for suffix in ("", "-wal", "-shm"):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(db_path + suffix)
+                return cls._connect(db_path)
+        except (OSError, SecurityError, sqlite3.Error):
+            return cls._connect(":memory:")
+
+    @staticmethod
+    def _connect(db_path: str) -> sqlite3.Connection:
+        conn = sqlite3.connect(db_path, timeout=5.0, check_same_thread=False)
+        try:
+            if db_path != ":memory:":
+                with contextlib.suppress(OSError):
+                    os.chmod(db_path, 0o600)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                conn.executescript(
+                    f"""
+                    DROP TABLE IF EXISTS standings;
+                    DROP TABLE IF EXISTS match_details;
+                    DROP TABLE IF EXISTS snapshots;
+                    CREATE TABLE snapshots (
+                        sport TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        updated_at REAL NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS resources (
+                        url TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        etag TEXT NOT NULL,
+                        checked_at REAL NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS crest_index (
+                        key TEXT PRIMARY KEY,
+                        sha256 TEXT NOT NULL,
+                        width INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        mtime_ns INTEGER NOT NULL,
+                        size INTEGER NOT NULL,
+                        source TEXT NOT NULL,
+                        last_used REAL NOT NULL
+                    );
+                    PRAGMA user_version = {SCHEMA_VERSION};
+                    """
                 )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS standings (
-                    sport TEXT PRIMARY KEY,
-                    payload_json TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS match_details (
-                    match_id TEXT PRIMARY KEY,
-                    payload_json TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS crest_index (
-                    key TEXT PRIMARY KEY,
-                    sha256 TEXT NOT NULL,
-                    width INTEGER NOT NULL,
-                    height INTEGER NOT NULL,
-                    mtime_ns INTEGER NOT NULL,
-                    size INTEGER NOT NULL,
-                    source TEXT NOT NULL,
-                    last_used REAL NOT NULL
-                )
-                """
-            )
-            self._conn.commit()
+            conn.execute("DELETE FROM resources WHERE checked_at < ?", (time.time() - RESOURCE_MAX_AGE,))
+            conn.commit()
+        except BaseException:
+            conn.close()
+            raise
+        return conn
 
     def close(self) -> None:
-        with self._lock:
+        # Bounded: a request thread may be mid-write while the process exits.
+        if not self._lock.acquire(timeout=1.0):
+            return
+        try:
             with contextlib.suppress(sqlite3.Error):
                 self._conn.commit()
-            with contextlib.suppress(sqlite3.Error):
                 self._conn.close()
+        finally:
+            self._lock.release()
 
-    # -- Snapshots & Standings ----------------------------------------------
+    def _row(self, sql: str, params: tuple[Any, ...]) -> tuple[Any, ...] | None:
+        with self._lock, contextlib.suppress(sqlite3.Error):
+            row: tuple[Any, ...] | None = self._conn.execute(sql, params).fetchone()
+            return row
+        return None
+
+    def _write(self, sql: str, params: tuple[Any, ...]) -> None:
+        # A full or read-only disk costs persistence, not the round being served.
+        with self._lock, contextlib.suppress(sqlite3.Error):
+            self._conn.execute(sql, params)
+            self._conn.commit()
+
+    # -- Snapshots ----------------------------------------------------------
 
     def get_snapshot(self, sport: str) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT payload_json, updated_at, etag FROM snapshots WHERE sport = ?",
-                (sport,),
-            ).fetchone()
+        row = self._row("SELECT payload_json, updated_at FROM snapshots WHERE sport = ?", (sport,))
         if not row:
             return None
         try:
@@ -117,98 +144,28 @@ class SportsCache:
             return None
         if not isinstance(payload, dict):
             return None
-        payload["cachedAt"] = row[1]
-        payload["etag"] = row[2]
+        payload["updatedAt"] = payload["cachedAt"] = row[1]
         return payload
 
-    def put_snapshot(self, sport: str, payload: dict[str, Any], etag: str = "") -> None:
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        now = time.time()
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO snapshots(sport, payload_json, updated_at, etag)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(sport) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at,
-                    etag = excluded.etag
-                """,
-                (sport, encoded, now, etag),
-            )
-            self._conn.commit()
+    def put_snapshot(self, sport: str, payload_json: str | None, updated_at: float) -> None:
+        """Store a snapshot, or only its time when `payload_json` is None (unchanged)."""
+        if payload_json is None:
+            self._write("UPDATE snapshots SET updated_at = ? WHERE sport = ?", (updated_at, sport))
+        else:
+            self._write("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)", (sport, payload_json, updated_at))
 
-    def get_standings(self, sport: str) -> tuple[dict[str, Any], float] | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT payload_json, updated_at FROM standings WHERE sport = ?",
-                (sport,),
-            ).fetchone()
-        if not row:
-            return None
-        try:
-            data = json.loads(row[0])
-        except json.JSONDecodeError:
-            return None
-        return (data if isinstance(data, dict) else {}, float(row[1]))
+    # -- Provider resources -------------------------------------------------
 
-    def put_standings(self, sport: str, standings: dict[str, Any]) -> None:
-        encoded = json.dumps(standings, ensure_ascii=False, separators=(",", ":"))
-        now = time.time()
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO standings(sport, payload_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(sport) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (sport, encoded, now),
-            )
-            self._conn.commit()
+    def get_resource(self, url: str) -> tuple[str, str, float] | None:
+        row = self._row("SELECT payload_json, etag, checked_at FROM resources WHERE url = ?", (url,))
+        return (str(row[0]), str(row[1]), float(row[2])) if row else None
 
-    # -- Match Details ------------------------------------------------------
-
-    def get_match_detail(self, match_id: str, max_age_sec: float = 0.0) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT payload_json, updated_at FROM match_details WHERE match_id = ?",
-                (match_id,),
-            ).fetchone()
-        if not row:
-            return None
-        if max_age_sec > 0 and (time.time() - float(row[1])) > max_age_sec:
-            return None
-        try:
-            data = json.loads(row[0])
-        except json.JSONDecodeError:
-            return None
-        return data if isinstance(data, dict) else None
-
-    def put_match_detail(self, match_id: str, detail: dict[str, Any]) -> None:
-        encoded = json.dumps(detail, ensure_ascii=False, separators=(",", ":"))
-        now = time.time()
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO match_details(match_id, payload_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(match_id) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (match_id, encoded, now),
-            )
-            # Keep detail cache bounded to 256 most recent matches.
-            self._conn.execute(
-                """
-                DELETE FROM match_details WHERE match_id NOT IN (
-                    SELECT match_id FROM match_details ORDER BY updated_at DESC LIMIT 256
-                )
-                """
-            )
-            self._conn.commit()
+    def put_resource(self, url: str, payload_json: str | None, etag: str, checked_at: float) -> None:
+        """Store a resource, or only its check time when `payload_json` is None."""
+        if payload_json is None:
+            self._write("UPDATE resources SET checked_at = ? WHERE url = ?", (checked_at, url))
+        else:
+            self._write("INSERT OR REPLACE INTO resources VALUES (?, ?, ?, ?)", (url, payload_json, etag, checked_at))
 
     # -- Indexed Crest Scan -------------------------------------------------
 

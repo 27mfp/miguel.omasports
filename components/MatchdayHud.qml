@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
+import "../SportsModel.js" as Model
 import "../stores/Formatters.js" as Fmt
 import ".."
 
@@ -20,6 +21,7 @@ PanelWindow {
   readonly property int totalCount: root.service && root.service.hudMatches ? root.service.hudMatches.length : 0
   readonly property string hudPos: root.service ? (root.service.hudPosition || "top-right") : "top-right"
   readonly property bool scoreHidden: !!(root.service && match && root.service.isMatchScoreHidden(match))
+  readonly property var f1Live: match && match.sport === "f1" ? Fmt.f1LiveForRace(root.service.f1Live, match) : null
   readonly property bool flashing: !!(root.service && match && root.service.scoreFlashMatchId === String(match.id) && !scoreHidden)
 
   readonly property real barClearance: {
@@ -153,9 +155,9 @@ PanelWindow {
           text: root.scoreHidden
             ? "•–•"
             : (root.match && root.match.sport === "f1"
-                ? (root.service && root.service.f1Live && root.service.f1Live.runningOrder && root.service.f1Live.runningOrder.length > 0
-                    ? ("P1 " + root.service.f1Live.runningOrder[0].code)
-                    : (root.match.scoreText || "LIVE"))
+                ? (root.f1Live && root.f1Live.runningOrder && root.f1Live.runningOrder.length > 0
+                    ? ("P1 " + root.f1Live.runningOrder[0].code)
+                    : (root.match.scoreText || (root.match.status === "live" ? "LIVE" : Model.formatKickoff(root.match.time))))
                 : (root.match && root.match.scoreText ? root.match.scoreText : "vs"))
           color: Commons.Color.accent
           font.family: Style.font.family; font.pixelSize: Style.font.subtitle; font.bold: true; font.features: theme.tnumFeatures

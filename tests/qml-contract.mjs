@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Static cross-file contract checks for OmaSports v2.0 modular QML & worker seams.
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import assert from "node:assert/strict"
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")
@@ -46,9 +46,10 @@ assert.match(hud, /barSizeFor/, "Matchday HUD must use dynamic barSizeFor cleara
 
 // Deduplicated hero + virtualized ListView (no Repeater over match lists!)
 assert.match(fixturesView, /Fmt\.dedupeMatches/, "FixturesView must deduplicate Hero Stage match from list")
-assert.match(fixturesView, /ListView\s*\{/, "FixturesView must use virtualized ListView")
+assert.match(read("components/MatchList.qml"), /ListView\s*\{/, "MatchList must use a virtualized ListView")
+assert.match(fixturesView, /MatchList\s*\{/, "FixturesView must use the virtualized MatchList")
 assert.match(matchdayView, /Fmt\.dedupeMatches/, "MatchdayView must deduplicate Hero Stage match from list")
-assert.match(matchdayView, /ListView\s*\{/, "MatchdayView must use virtualized ListView")
+assert.match(matchdayView, /MatchList\s*\{/, "MatchdayView must use the virtualized MatchList")
 assert.match(standingsView, /GridLayout\s*\{/, "StandingsView must use proportional GridLayout")
 assert.match(standingsView, /tnumFeatures/, "StandingsView must enforce tabular numerals")
 
@@ -58,7 +59,7 @@ assert.match(matchRow, /toggleRevealScore/, "MatchRow must invoke score reveal c
 assert.match(spotlight, /toggleRevealScore/, "MatchSpotlight must invoke score reveal callback")
 
 // Provider safety invariants
-assert.match(f1Provider, /current\/results\.json\?limit=100/, "F1 winners must use complete-season results endpoint")
+assert.match(f1Provider, /current\/results\/1\.json\?limit=100/, "F1 winners must use complete-season results endpoint")
 assert.match(f1Provider, /site\.api\.espn\.com\/apis\/site\/v2\/sports\/racing\/f1\/scoreboard/, "F1 must use free ESPN live scoreboard layer")
 assert.match(f1Provider, /api\.openf1\.org\/v1\/stints/, "F1 must support post-session OpenF1 stints")
 assert.doesNotMatch(fotmobProvider, /www\.fotmob\.com[^\n]*\?_=/, "FotMob requests must not bypass edge caching")
@@ -92,5 +93,34 @@ assert.match(settingsView, /Copy diagnostic info/, "SettingsView must expose dia
 assert.match(diagnostics, /function errorCode\(/, "diagnostics must map raw errors to stable codes")
 assert.doesNotMatch(diagnostics, /userHome|secureHome|savedState|selectedTeamIds/, "diagnostics must not read personal paths or favorites")
 assert.match(policy, /function nextPollDelay\(/, "polling policy must live outside Panel.qml")
+
+assert.match(read("components/MatchList.qml"), /rowsSport !== listSport[^\n]*rows\.values = \[\]/, "switching sport must reset the row model instead of diffing two seasons")
+
+// A typo in a library call or a service member is only `undefined` at runtime:
+// resolve every one of them here.
+assert.match(service, /isTrustedCrestUrl\([\w.]+,\s*[\w.]+\)/, "crest URLs must be checked against the sport they belong to")
+const strip = src => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/([^:"'])\/\/.*$/gm, "$1")
+const topLevel = file => new Set([...read(file).matchAll(/^(?:async )?(?:function|var|const|let)\s+(\w+)/gm)].map(m => m[1]))
+const qmlFiles = ["", "views/", "components/"].flatMap(dir =>
+  readdirSync(new URL(`../${dir}`, import.meta.url)).filter(f => f.endsWith(".qml")).map(f => dir + f))
+const serviceMembers = new Set([...service.matchAll(/^  (?:(?:readonly|default|required)\s+)*property\s+[\w.<>]+\s+(\w+)|^  function\s+(\w+)|^  signal\s+(\w+)/gm)].map(m => m[1] || m[2] || m[3]))
+assert.ok(serviceMembers.size > 50, "service members must be discoverable")
+let resolved = 0
+for (const file of qmlFiles) {
+  const src = strip(read(file))
+  for (const [, alias] of src.matchAll(/(?<![\w.])(Model|Fmt|Policy|Atlas)\.\w/g)) assert.match(src, new RegExp(`^import "[^"]+" as ${alias}$`, "m"), `${file}: ${alias} is not imported`)
+  for (const [, path, alias] of src.matchAll(/^import "([^"]+\.js)" as (\w+)/gm)) {
+    const names = topLevel(new URL(path, `file:///${file}`).pathname.slice(1))
+    for (const [, name] of src.replace(/^import .*$/gm, "").matchAll(new RegExp(`\\b${alias}\\.(\\w+)`, "g"))) {
+      assert.ok(names.has(name), `${file}: ${alias}.${name} does not exist in ${path}`)
+      resolved++
+    }
+  }
+  for (const [, name] of src.matchAll(/\bservice\.(\w+)/g)) {
+    assert.ok(serviceMembers.has(name) || /^(objectName|visible|parent)$/.test(name), `${file}: service.${name} does not exist in Service.qml`)
+    resolved++
+  }
+}
+assert.ok(resolved > 200, `only ${resolved} cross-file references were checked`)
 
 console.log("QML cross-file contract passed (v2.0 modular UI, singleton worker, deduplicated hero, bounded I/O, diagnostics)")

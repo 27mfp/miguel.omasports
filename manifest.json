@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "miguel.omasports",
   "name": "OmaSports",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Miguel",
   "license": "MIT",
   "description": "Broadcast command center for live Football, F1, NBA, NFL, MLB, and NHL scores on your Omarchy bar.",

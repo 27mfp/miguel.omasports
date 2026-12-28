@@ -17,6 +17,20 @@ const Store = loadJsLib("stores/ServiceStore.js")
 const Atlas = loadJsLib("assets/SportsAtlas.js")
 const Flags = loadJsLib("assets/FlagPaths.js")
 
+test("Palette search matches whole words of the query and lists what is live or nearest first", () => {
+  assert.equal(Fmt.searchMatch("porto", "FC Porto vs Alverca Liga Portugal football"), true)
+  assert.equal(Fmt.searchMatch("porto", "Estoril vs Famalicão Liga Portugal football"), false, "scattered letters are not a match")
+  assert.equal(Fmt.searchMatch("maritimo braga", "Marítimo vs Braga"), true)
+  assert.equal(Fmt.searchMatch("  ", "anything"), true)
+  const now = Date.parse("2026-12-28T12:00:00Z")
+  const item = (id, time, status = "upcoming") => ({ id, match: { time, status } })
+  const sorted = Fmt.nearestFirst([
+    item("bad", ""), item("august", "2026-08-07T19:00:00Z", "finished"),
+    item("tonight", "2026-12-28T20:00:00Z"), item("live", "2026-12-28T09:00:00Z", "live"), item("also-bad", "")
+  ], now)
+  assert.equal(sorted.map(entry => entry.id).join(), "live,tonight,august,bad,also-bad")
+})
+
 test("Hero deduplication suppresses spotlight match from the list directly below", () => {
   const matches = [{ id: "m1" }, { id: "m2" }, { id: "m3" }]
   const deduped = Fmt.dedupeMatches(matches, "m1")
@@ -108,4 +122,64 @@ test("SportsAtlas covers 24+ F1 circuits, all constructor liveries, and determin
   assert.equal(Atlas.teamPalette("unknown-999", "UNK", "Unknown Club", "football").length, 2)
   assert.equal(Flags.isoFromFlag("🇵🇹"), "pt")
   assert.ok(Flags.flagDef("it") !== null)
+})
+
+test("Match lists start at what matters now and say which day a row belongs to", () => {
+  const list = [
+    { id: "old", status: "finished", time: "2026-07-11T18:00:00Z" },
+    { id: "new", status: "finished", time: "2026-12-27T18:00:00Z" },
+    { id: "later", status: "upcoming", time: "2026-12-30T18:00:00Z" },
+    { id: "next", status: "upcoming", time: "2026-12-28T18:00:00Z" },
+    { id: "live", status: "live", time: "2026-12-28T12:00:00Z" }
+  ]
+  assert.deepEqual([...Fmt.byRelevance(list)].map(m => m.id), ["live", "next", "later", "new", "old"])
+  assert.equal(list[0].id, "old", "input order is untouched")
+  const noon = new Date(2026, 11, 28, 12).getTime()
+  assert.equal(Fmt.rowDay(new Date(2026, 11, 28, 23).toISOString(), noon), "")
+  assert.equal(Fmt.rowDay(new Date(2026, 11, 29, 1).toISOString(), noon), "29 Dec")
+  assert.equal(Fmt.rowDay("garbage", noon), "")
+})
+
+test("Match state text never shows a US clock nor a hidden winner", () => {
+  assert.equal(Fmt.matchStateText({ status: "upcoming", statusReason: "12/28 - 7:00 PM EST" }, "Tue 29 Dec", false), "Tue 29 Dec")
+  assert.equal(Fmt.matchStateText({ status: "finished", statusReason: "Winner: Max Verstappen" }, "Sun 6 Dec", true), "Final · Sun 6 Dec")
+  assert.equal(Fmt.matchStateText({ status: "finished", statusReason: "AET" }, "Sun 6 Dec", false), "AET · Sun 6 Dec")
+  assert.equal(Fmt.matchStateText({ status: "live", liveTime: "67'" }, "x", false), "67'")
+})
+
+test("Empty lists tell loading, failure and nothing scheduled apart", () => {
+  assert.equal(Fmt.listStateText({ loading: true }, "None"), "Loading…")
+  assert.equal(Fmt.listStateText({ errorMessage: "Offline" }, "None"), "Offline")
+  assert.equal(Fmt.listStateText({ fetchedOnce: true }, "None"), "None")
+  assert.equal(Fmt.listStateText({}, "None"), "Loading…")
+})
+
+test("Line scores name overtime and shootouts and keep missing periods blank", () => {
+  assert.equal(Fmt.periodLabel("nba", 0, ""), "Q1")
+  assert.equal(Fmt.periodLabel("nba", 5, ""), "2OT")
+  assert.equal(Fmt.periodLabel("nhl", 3, ""), "OT")
+  assert.equal(Fmt.periodLabel("nhl", 4, "Final/SO"), "SO")
+  const m = { linescores: { home: [0, 3], away: [1] } }
+  assert.equal(Fmt.lineScore(m, "home", 0), "0")
+  assert.equal(Fmt.lineScore(m, "away", 1), "–")
+})
+
+test("F1 live rows match followed ids from either source and stay with their race", () => {
+  const max = { driverName: "Max Verstappen", constructorId: "red_bull" }
+  const lawson = { driverName: "Liam Lawson" }
+  assert.ok(Fmt.f1RowFollowed(max, ["max_verstappen"]))
+  assert.ok(Fmt.f1RowFollowed(max, ["red_bull"]))
+  assert.ok(!Fmt.f1RowFollowed(max, ["rb", "norris"]))
+  assert.ok(Fmt.f1RowFollowed({ ...lawson, constructorId: "rb" }, ["rb"]))
+  assert.ok(Fmt.f1RowFollowed({ ...lawson, constructorName: "Racing Bulls" }, ["rb"]))
+  assert.ok(Fmt.f1RowFollowed({ driverName: "Nico Hülkenberg" }, ["hulkenberg"]))
+  const live = { eventName: "Etihad Airways Abu Dhabi Grand Prix" }
+  assert.equal(Fmt.f1LiveForRace(live, { status: "finished", raceName: "Abu Dhabi Grand Prix" }), live)
+  assert.equal(Fmt.f1LiveForRace(live, { status: "finished", raceName: "Monaco Grand Prix" }), null)
+})
+
+test("An unmapped circuit has no drawing instead of somebody else's", () => {
+  assert.equal(Atlas.circuitForRace("Spanish Grand Prix", "Madring", "Madrid", "Spain"), null)
+  const spa = Atlas.circuitForRace("Belgian Grand Prix", "Spa-Francorchamps", "", "Belgium")
+  assert.notEqual(Atlas.circuitForRace("Barcelona Grand Prix", "Circuit de Barcelona-Catalunya", "Montmeló", "Spain"), spa)
 })

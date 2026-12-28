@@ -3,7 +3,7 @@
 // Captures UI snapshots and runs pixel-level visual regression comparisons against goldens.
 // Run with: node tests/visual.mjs [--tab=<name>] [--sport=<name>] [--delay=<ms>] [--update-goldens] [--tolerance=<percent>]
 import { execSync, execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, writeFileSync, copyFileSync, statSync, unlinkSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, statSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 
 const ARGS = process.argv.slice(2)
@@ -130,6 +130,22 @@ function headlessMonitors() {
   return [...output.matchAll(/Monitor (HEADLESS-\d+)/g)].map((match) => match[1])
 }
 
+const atScale = mon => JSON.parse(sh("hyprctl monitors -j")).some(m => m.name === mon && Math.abs(m.scale - TARGET_SCALE) < 0.01)
+
+// The output starts at the compositor's default scale, and a configuration reload
+// puts it back there; either one changes the card height and the crop.
+function applyScale(mon) {
+  try {
+    sh(`hyprctl eval "hl.monitor({ output = '${mon}', mode = '1920x1080@60', position = 'auto', scale = ${TARGET_SCALE} })"`)
+  } catch {
+    sh(`hyprctl keyword monitor "${mon},1920x1080@60,auto,${TARGET_SCALE}"`)
+  }
+  for (let i = 0; !atScale(mon); i++) {
+    if (i === 40) throw new Error(`${mon} did not reach scale ${TARGET_SCALE}`)
+    execFileSync("sleep", ["0.05"])
+  }
+}
+
 function setupHeadlessMonitor() {
   if (!hasHyprctl) {
     throw new Error("hyprctl is required; refusing to run visual tests on a physical screen")
@@ -147,13 +163,7 @@ function setupHeadlessMonitor() {
       mon = after.find((name) => !before.includes(name)) || null
     }
     if (!mon) throw new Error("Hyprland did not report a headless monitor")
-    if (TARGET_SCALE) {
-      try {
-        sh(`hyprctl eval "hl.monitor({ output = '${mon}', mode = '1920x1080@60', position = 'auto', scale = ${TARGET_SCALE} })"`)
-      } catch {
-        sh(`hyprctl keyword monitor "${mon},1920x1080@60,auto,${TARGET_SCALE}"`)
-      }
-    }
+    applyScale(mon)
     console.log(`  🕶️  Running in headless mode on virtual monitor: [${mon}] (scale: ${TARGET_SCALE}, zero screen popups, zero focus disruption)`)
     return mon
   } catch (err) {
@@ -184,7 +194,7 @@ async function captureTab(tabName, sport = null, isSportSwitch = false) {
   await sleep(350)
   ipc("route", tabName)
   await sleep(DELAY_MS)
-  const expectedRoute = ["results", "news"].includes(tabName) ? "fixtures" : tabName
+  const expectedRoute = tabName === "results" ? "fixtures" : tabName
   if (ipc("getOpened").toLowerCase() !== "true") throw new Error("Popup closed before capture")
   if (ipc("getRoute") !== expectedRoute) throw new Error(`Route verification failed: expected ${expectedRoute}, got ${ipc("getRoute")}`)
   if (tabName === "fixtures") {
@@ -204,6 +214,10 @@ async function captureTab(tabName, sport = null, isSportSwitch = false) {
   const diffPath = join(ARTIFACTS_DIR, diffFilename)
 
   if (!headlessMonitor) throw new Error("no headless monitor is active")
+  if (!atScale(headlessMonitor)) {
+    applyScale(headlessMonitor)
+    await sleep(800)
+  }
   {
     const rawPath = join(ARTIFACTS_DIR, `raw-${filename}`)
     sh(`grim -o "${headlessMonitor}" "${rawPath}"`)
@@ -316,7 +330,8 @@ async function run() {
   console.log("  OMASports Autonomous Visual & Perceptual Diff Runner")
   console.log("==================================================")
 
-  if (ipc("getUiRevision") !== "native-ui-20261008-v4") throw new Error("Changed plugin source is not loaded; reload the shell before visual testing.")
+  const { version } = JSON.parse(readFileSync("manifest.json", "utf8"))
+  if (ipc("getUiRevision") !== version) throw new Error("Changed plugin source is not loaded; reload the shell before visual testing.")
   const initialSport = ipc("getActiveSport") || "football"
   const initialRoute = ipc("getRoute") || "fixtures"
   const initialSection = ipc("getScheduleSection") || "all"

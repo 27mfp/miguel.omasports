@@ -11,14 +11,16 @@ Exposes already-fetched ESPN fields discarded in v1.5:
 
 from __future__ import annotations
 
-import concurrent.futures
-import json
 import urllib.parse
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from worker.http_pool import KeepAliveHTTPSPool
-from worker.security import DATA_HOSTS
+from worker.resources import Resource, ResourceCache, dated, fixed_ttl, load_json, round_result, schedule_ttl
+
+if TYPE_CHECKING:
+    from concurrent.futures import ThreadPoolExecutor
+
+POLL_FLOOR = 15.0
 
 ESPN_SPORTS = {
     "nba": ("basketball/nba", "NBA"),
@@ -161,13 +163,11 @@ def _parse_situation(comp: dict[str, Any], sport_code: str, status: str) -> dict
 
 
 def parse_scoreboard(
-    raw: bytes | str, sport_code: str, default_league: str
+    raw: bytes | str | dict[str, Any], sport_code: str, default_league: str
 ) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, list[dict[str, Any]]]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
-        return [], {}, {}
-    if not isinstance(data, dict):
+        data = load_json(raw)
+    except ValueError:
         return [], {}, {}
 
     events = _as_list(data.get("events"))
@@ -226,7 +226,7 @@ def parse_scoreboard(
         st_type = _as_dict(st.get("type"))
         state_str = str(st_type.get("state") or "pre").lower()
         status_name = str(st_type.get("name") or "").upper()
-        if "CANCEL" in status_name or "POSTPON" in status_name:
+        if any(word in status_name for word in ("CANCEL", "POSTPON", "ABANDON")):
             status = "cancelled"
         elif "SUSPEND" in status_name or "DELAY" in status_name:
             status = "live" if state_str == "in" else "upcoming"
@@ -276,12 +276,10 @@ def parse_scoreboard(
     return matches, broadcasts, leaders
 
 
-def parse_standings(raw: bytes | str, sport_code: str) -> dict[str, list[dict[str, Any]]]:
+def parse_standings(raw: bytes | str | dict[str, Any], sport_code: str) -> dict[str, list[dict[str, Any]]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
-        return {}
-    if not isinstance(data, dict):
+        data = load_json(raw)
+    except ValueError:
         return {}
     result: dict[str, list[dict[str, Any]]] = {}
     for g_idx, group_raw in enumerate(_as_list(data.get("children"))):
@@ -363,12 +361,10 @@ def parse_standings(raw: bytes | str, sport_code: str) -> dict[str, list[dict[st
     return result
 
 
-def parse_news(raw: bytes | str) -> list[dict[str, Any]]:
+def parse_news(raw: bytes | str | dict[str, Any]) -> list[dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
-        return []
-    if not isinstance(data, dict):
+        data = load_json(raw)
+    except ValueError:
         return []
     out: list[dict[str, Any]] = []
     for a_raw in _as_list(data.get("articles"))[:5]:
@@ -390,65 +386,81 @@ def parse_news(raw: bytes | str) -> list[dict[str, Any]]:
 
 
 def fetch_espn_round(
-    pool: KeepAliveHTTPSPool,
-    executor: concurrent.futures.ThreadPoolExecutor,
+    resources: ResourceCache,
+    executor: ThreadPoolExecutor,
     *,
     sport_code: str,
     include_news: bool = True,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """Fetch 5-day ESPN slate + standings + news in parallel over keep-alive HTTPS."""
+    """Fetch the parts of the 5-day slate, standings and news that can have changed."""
     espn_path, default_league = ESPN_SPORTS[sport_code]
-    now = datetime.now(timezone.utc)
-    dates = [(now + timedelta(days=offset)).strftime("%Y%m%d") for offset in (-2, -1, 0, 1, 2)]
+    base = f"https://site.api.espn.com/apis/site/v2/sports/{espn_path}"
+    today = datetime.now(timezone.utc)
 
-    def fetch_day(day: str) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, list[dict[str, Any]]]]:
-        url = f"https://site.api.espn.com/apis/site/v2/sports/{espn_path}/scoreboard?dates={day}&limit=50"
-        try:
-            _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=2 * 1024 * 1024, timeout=10.0)
-            return parse_scoreboard(raw, sport_code, default_league)
-        except Exception:
-            return [], {}, {}
+    def parse_day(raw: bytes) -> dict[str, Any]:
+        matches, broadcasts, leaders = parse_scoreboard(load_json(raw, "events"), sport_code, default_league)
+        return {"matches": matches, "broadcasts": broadcasts, "leaders": leaders}
 
-    def fetch_st() -> dict[str, list[dict[str, Any]]]:
-        url = f"https://site.api.espn.com/apis/v2/sports/{espn_path}/standings"
-        try:
-            _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=2 * 1024 * 1024, timeout=10.0)
-            return parse_standings(raw, sport_code)
-        except Exception:
-            return {}
+    def fetch_day(offset: int) -> Resource | None:
+        day = (today + timedelta(days=offset)).strftime("%Y%m%d")
+        cap = 3600.0 if offset < 0 else 900.0
+        return resources.get(
+            f"{base}/scoreboard?dates={day}&limit=50",
+            parse_day,
+            ttl=lambda data, now: schedule_ttl(data["matches"], now, cap),
+            floor=POLL_FLOOR,
+            force=force,
+        )
 
-    def fetch_nw() -> list[dict[str, Any]]:
-        if not include_news:
-            return []
-        url = f"https://site.api.espn.com/apis/site/v2/sports/{espn_path}/news?limit=5"
-        try:
-            _, _, raw = pool.get(url, allowed_hosts=DATA_HOSTS, max_bytes=1024 * 1024, timeout=10.0)
-            return parse_news(raw)
-        except Exception:
-            return []
+    day_futs = [executor.submit(fetch_day, offset) for offset in (-2, -1, 0, 1, 2)]
+    st_fut = executor.submit(
+        resources.get,
+        f"https://site.api.espn.com/apis/v2/sports/{espn_path}/standings",
+        lambda raw: parse_standings(load_json(raw, "children"), sport_code),
+        ttl=fixed_ttl(600.0),
+        floor=POLL_FLOOR,
+        force=force,
+    )
+    news_url = f"{base}/news?limit=5"
+    nw_fut = None
+    if include_news:
+        nw_fut = executor.submit(
+            resources.get,
+            news_url,
+            lambda raw: parse_news(load_json(raw, "articles")),
+            ttl=fixed_ttl(600.0),
+            floor=POLL_FLOOR,
+            force=force,
+            max_bytes=1024 * 1024,
+        )
 
-    day_futs = [executor.submit(fetch_day, d) for d in dates]
-    st_fut = executor.submit(fetch_st)
-    nw_fut = executor.submit(fetch_nw)
+    days = [fut.result() for fut in day_futs]
+    standings = st_fut.result()
+    news = nw_fut.result() if nw_fut else resources.peek(news_url)
 
     by_id: dict[str, dict[str, Any]] = {}
     broadcasts: dict[str, str] = {}
     leaders: dict[str, list[dict[str, Any]]] = {}
+    for day in days:
+        if day is None:
+            continue
+        by_id.update((m["id"], m) for m in dated(day.data["matches"], day) if m["id"])
+        broadcasts.update(day.data["broadcasts"])
+        leaders.update(day.data["leaders"])
 
-    for fut in day_futs:
-        day_matches, day_bc, day_ldr = fut.result()
-        for m in day_matches:
-            if m["id"]:
-                by_id[m["id"]] = m
-        broadcasts.update(day_bc)
-        leaders.update(day_ldr)
-
-    matches = sorted(by_id.values(), key=lambda x: str(x.get("time") or ""))
-    return {
-        "sport": sport_code,
-        "matches": matches,
-        "standings": st_fut.result(),
-        "broadcasts": broadcasts,
-        "leaders": leaders,
-        "news": nw_fut.result(),
-    }
+    parts: dict[str, list[Resource | None]] = {"matches": list(days), "standings": [standings]}
+    if include_news:
+        parts["news"] = [news]
+    return round_result(
+        {
+            "sport": sport_code,
+            "matches": sorted(by_id.values(), key=lambda x: str(x.get("time") or "")),
+            "standings": standings.data if standings else {},
+            "broadcasts": broadcasts,
+            "leaders": leaders,
+            "news": news.data if news else [],
+        },
+        parts,
+        "matches",
+    )

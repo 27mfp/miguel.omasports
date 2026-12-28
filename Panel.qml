@@ -10,7 +10,7 @@ import "stores/Formatters.js" as Fmt
 import "views"
 import "components"
 
-// Dismantled Broadcast Command Center Panel (~165 lines; down from 3,222 lines!).
+// Broadcast Command Center Panel.
 // Uses KeyboardPanel with lazy content: Component, responsive 580px / <500px layout,
 // singleton Service binding, Vim keyboard router, and a pinned 24px footer.
 Panel {
@@ -19,23 +19,26 @@ Panel {
   ipcTarget: "miguel.omasports"
   manageIpc: false
 
-  readonly property string pluginVersion: "2.0.0"
+  readonly property string pluginVersion: "2.1.0"
 
   property var anchorItem: null
   property var hostWidget: null
   property var externalService: null
   property bool suppressFocus: false
+  property var activeView: null
 
   readonly property var service: externalService || Store.service() || fallbackServiceLoader.item
   readonly property var barIdentity: hostWidget || root
 
   Theme { id: theme; userReduceMotion: !!(root.service && root.service.reduceMotion) }
 
-  // Standalone fallback: if launched outside full Omarchy shell (e.g. headless test host),
-  // lazily boot one Service instance so IPC and data work seamlessly.
+  // Standalone fallback (no shell service, e.g. a bare test host). Latched, and only after
+  // the shell had time to inject its singleton: a second Service means a second worker.
+  property bool needsFallback: false
+  Timer { interval: 3000; running: !root.service; onTriggered: root.needsFallback = true }
   Loader {
     id: fallbackServiceLoader
-    active: !root.externalService && !Store.service()
+    active: root.needsFallback
     source: Qt.resolvedUrl("Service.qml")
   }
 
@@ -59,13 +62,13 @@ Panel {
 
   function openFromHotkey() {
     if (service && service.hasFollowedTeams && !service.showingSettings && service.activeSport === "football" && service.matchdayMode === false && service.allMatches.length === 0) {
-      service.matchdayMode = true
+      service.switchSport("matchday")
     }
     root.open()
   }
 
   // Test/session compatibility helpers
-  function setMockModeForTesting(enabled) { if (service) { service.mockModeOverride = (enabled === true); if (enabled) service.finishMockRound() } }
+  function setMockModeForTesting(enabled) { if (service) service.setMockMode(enabled === true) }
   function startRound() { if (service) service.startRound() }
   function refresh() { if (service) service.refresh() }
   function getPanelGeometry() {
@@ -74,14 +77,14 @@ Panel {
 
   onOpenedChanged: {
     if (service) {
+      if (root.opened) service.registerPanel(root)
       if (root.suppressFocus) service.suppressFocus = true
-      service.reconcileMonitoring()
     }
   }
 
   onServiceChanged: {
     if (service) {
-      service.activePanel = root
+      service.registerPanel(root)
       if (root.suppressFocus) service.suppressFocus = true
     }
   }
@@ -89,12 +92,12 @@ Panel {
   Component.onCompleted: {
     Store.registerPanel(root)
     if (service) {
-      service.activePanel = root
+      service.registerPanel(root)
       if (root.suppressFocus) service.suppressFocus = true
     }
   }
   Component.onDestruction: {
-    if (service && service.activePanel === root) service.activePanel = null
+    if (service) service.unregisterPanel(root)
     Store.unregisterPanel(root)
   }
 
@@ -119,6 +122,8 @@ Panel {
     content: Component {
       PanelKeyCatcher {
         id: keyCatcher
+        // While a view's text field has focus, every key belongs to it.
+        blocked: !!(viewLoader.item && viewLoader.item.editing === true)
         anchors.fill: parent
         readonly property bool twoColumn: width >= Style.space(500)
 
@@ -129,7 +134,8 @@ Panel {
             viewLoader.item.moveCursor(dy)
           } else if (dx !== 0 && root.service && !root.service.showingSettings) {
             if (root.service.matchdayMode) return
-            root.service.tabIndex = (root.service.tabIndex + dx + 4) % 4
+            var tabs = root.service.hasNews ? 4 : 3
+            root.service.tabIndex = (root.service.tabIndex + dx + tabs) % tabs
           }
         }
         onActivateRequested: {
@@ -144,8 +150,8 @@ Panel {
         onTextKey: function(text) {
           if (!root.service) return
           if (text === "r" || text === "R") root.service.refresh()
-          else if (text === "s" || text === "S") root.service.toggleSpoiler()
-          else if (text === "h" || text === "H") root.service.toggleHud()
+          else if (text === "s" || text === "S") root.service.togglePreference("antiSpoiler")
+          else if (text === "H") root.service.toggleHud()
           else if (text === "/") root.service.togglePalette()
           else if (text === "[") root.service.cycleSport(-1)
           else if (text === "]") root.service.cycleSport(1)
@@ -178,6 +184,7 @@ Panel {
               if (root.service.tabIndex === 2) return Qt.resolvedUrl("views/StandingsView.qml")
               return Qt.resolvedUrl("views/FixturesView.qml")
             }
+            onItemChanged: root.activeView = item
             onLoaded: {
               if (!item) return
               if ("service" in item) item.service = Qt.binding(function() { return root.service })
@@ -197,30 +204,27 @@ Panel {
               spacing: Style.space(8)
 
               Row {
+                id: syncStatus
                 spacing: Style.space(5)
+                readonly property bool problem: !!(root.service && (root.service.errorMessage || root.service.persistenceError))
+                readonly property color tone: problem ? theme.warningColor : ((root.service && root.service.liveCount > 0) ? theme.liveColor : theme.mutedText)
                 Rectangle {
                   width: Style.space(6); height: Style.space(6); radius: width / 2; anchors.verticalCenter: parent.verticalCenter
-                  color: (root.service && root.service.liveCount > 0) ? theme.liveColor : theme.positiveColor
+                  color: syncStatus.tone
                 }
                 PlainText {
-                  text: {
-                    if (!root.service) return "SYNC"
-                    if (root.service.statusBannerText) return root.service.statusBannerText
-                    var mode = root.service.liveCount > 0 ? "LIVE" : (root.service.loadedFromCache ? "CACHED" : "SYNCED")
-                    return mode + " · " + Fmt.relativeAgeText(root.service.lastUpdated)
-                  }
-                  color: (root.service && root.service.liveCount > 0) ? theme.liveColor : theme.mutedText
+                  text: root.service ? root.service.footerText : "SYNC"
+                  color: syncStatus.tone
                   font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true; font.features: theme.tnumFeatures
                   anchors.verticalCenter: parent.verticalCenter
                 }
               }
 
-              Item { Layout.fillWidth: true }
-
               PlainText {
-                text: keyCatcher.twoColumn
-                  ? "j/k · enter · [/] sport · / search · s spoiler · h hud · r refresh · esc"
-                  : "j/k · [/] sport · / search · s · h · r · esc"
+                Layout.fillWidth: true; horizontalAlignment: Text.AlignRight
+                text: keyCatcher.twoColumn && !syncStatus.problem
+                  ? "j/k · enter · [/] sport · / search · s spoiler · H hud · r refresh · esc"
+                  : "j/k · [/] sport · / search · s · H · r · esc"
                 color: theme.subtleText
                 font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1)
                 elide: Text.ElideRight

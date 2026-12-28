@@ -17,12 +17,15 @@ Item {
   Theme { id: theme }
 
   readonly property var sit: (root.match && root.match.situation) ? root.match.situation : null
-  readonly property int yardLine: sit ? Math.max(1, Math.min(99, Number(sit.yardLine || 50))) : 50
+  readonly property int yardLine: sit ? Math.max(1, Math.min(99, Number(sit.yardLine))) : 50
   readonly property int distance: sit ? Math.max(1, Math.min(40, Number(sit.distance || 10))) : 10
+  // yardLine counts from the home goal line: home drives right, away drives left.
+  readonly property bool awayBall: !!(sit && root.match && root.match.away && sit.possessionTeamId && String(sit.possessionTeamId) === String(root.match.away.id))
+  readonly property bool hasDown: !!(sit && Number(sit.down) > 0)
   readonly property bool isRedZone: !!(sit && sit.isRedZone)
   readonly property int homeTimeouts: sit ? Math.max(0, Math.min(3, Number(sit.homeTimeouts !== undefined ? sit.homeTimeouts : 3))) : 3
   readonly property int awayTimeouts: sit ? Math.max(0, Math.min(3, Number(sit.awayTimeouts !== undefined ? sit.awayTimeouts : 3))) : 3
-  readonly property real homeWinProb: sit && Number(sit.homeWinProb) >= 0 ? Number(sit.homeWinProb) : -1
+  readonly property real homeWinProb: sit && sit.homeWinProb !== null && Number(sit.homeWinProb) >= 0 ? Number(sit.homeWinProb) : -1
 
   implicitHeight: col.implicitHeight
   height: implicitHeight
@@ -88,6 +91,7 @@ Item {
           }
         }
         Row {
+          anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(2)
           Repeater {
             model: 3
@@ -125,10 +129,10 @@ Item {
           color: Commons.Color.accent; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true
         }
       }
-      // Right End Zone (with Red Zone wash on final 20 yards when isRedZone)
+      // Red Zone wash over the 20 yards being attacked, then the right end zone
       Rectangle {
         visible: root.isRedZone
-        x: field.ezW + field.playW * 0.80; y: 0
+        x: field.ezW + (root.awayBall ? 0 : field.playW * 0.80); y: 0
         width: field.playW * 0.20; height: parent.height
         color: Util.alpha(theme.negativeColor, 0.14)
       }
@@ -160,7 +164,8 @@ Item {
 
       // 1st-down amber line
       Rectangle {
-        readonly property real firstDownYds: Math.min(100, root.yardLine + root.distance)
+        visible: root.hasDown
+        readonly property real firstDownYds: Math.max(0, Math.min(100, root.yardLine + (root.awayBall ? -root.distance : root.distance)))
         x: Math.round(field.ezW + field.playW * (firstDownYds / 100.0))
         y: 0; width: 2; height: parent.height
         color: theme.warningColor
@@ -195,7 +200,7 @@ Item {
       }
       PlainText {
         visible: root.homeWinProb >= 0
-        text: "WP " + Math.round(root.homeWinProb) + "%"
+        text: "WP " + (root.match && root.match.home && root.match.home.abbr ? root.match.home.abbr + " " : "") + Math.round(root.homeWinProb) + "%"
         color: Commons.Color.accent
         font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true; font.features: theme.tnumFeatures
       }

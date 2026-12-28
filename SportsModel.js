@@ -21,6 +21,8 @@ var F1_RESULTS_REFRESH_MS = Core.F1_RESULTS_REFRESH_MS
 var MIN_REFRESH_MINUTES = Core.MIN_REFRESH_MINUTES
 var MAX_REFRESH_MINUTES = Core.MAX_REFRESH_MINUTES
 var REFRESH_OPTIONS = Core.REFRESH_OPTIONS
+var MAX_LEAGUES = Core.MAX_LEAGUES
+var HUD_POSITIONS = Core.HUD_POSITIONS
 var supportedSports = Core.supportedSports
 var supportedLeagues = Core.supportedLeagues
 var nbaTeams = Core.nbaTeams
@@ -48,6 +50,8 @@ function crestCacheKey() { return Core.crestCacheKey.apply(null, arguments) }
 function espnDateList() { return Core.espnDateList.apply(null, arguments) }
 function mergeEspnScoreboardPayloads() { return Core.mergeEspnScoreboardPayloads.apply(null, arguments) }
 function formatKickoff() { return Core.formatKickoff.apply(null, arguments) }
+function normalizeHudPosition() { return Core.normalizeHudPosition.apply(null, arguments) }
+function clampSpoilerHours() { return Core.clampSpoilerHours.apply(null, arguments) }
 function parseState() { return Core.parseState.apply(null, arguments) }
 function statePayload() { return Core.statePayload.apply(null, arguments) }
 function isEspnScoreboardPayload() { return Core.isEspnScoreboardPayload.apply(null, arguments) }

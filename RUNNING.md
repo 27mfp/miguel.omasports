@@ -2,7 +2,7 @@
 
 Omarchy bar-widget plugin (Quickshell/QML + a pure-JS data engine). There is
 no build step and no virtualenv: the shell loads the QML straight from the
-plugin directory, and `secure_io.py` runs on the system `python3`.
+plugin directory, and `worker/omasports_worker.py` runs on the system `python3`.
 
 ## Install the working tree into the live bar
 
@@ -10,9 +10,10 @@ plugin directory, and `secure_io.py` runs on the system `python3`.
 omarchy plugin validate .
 install_dir="$HOME/.config/omarchy/plugins/miguel.omasports"
 mkdir -p "$install_dir"
-command cp -f -- *.qml *.py SportsModel.js manifest.json icon.svg icon.png "$install_dir/"
+command cp -rf -- *.qml *.py SportsModel.js manifest.json icon.svg icon.png \
+  assets components controllers model stores views worker "$install_dir/"
 omarchy-shell shell rescanPlugins
-omarchy plugin enable miguel.omasports --section right   # or left / center
+omarchy plugin enable miguel.omasports --section centerEnd
 # Restart only if your host does not reload changed components; see below.
 ```
 
@@ -67,11 +68,9 @@ interaction tests use a headless monitor; see DEVELOPMENT.md before running them
 
 - **ESPN rejects date ranges.** Since Sept 2026, `scoreboard?dates=YYYYMMDD-YYYYMMDD`
   returns HTTP 400 for every US sport. Fetch one `dates=YYYYMMDD` per day and merge
-  (`Model.espnDateList` + `Model.mergeEspnScoreboardPayloads`).
+  (`worker/providers/espn.py`).
 - Probing ESPN by hand: use `curl --compressed` (responses are gzipped). A
   browser-like User-Agent gets an Akamai "Access Denied".
 - Crests use only the validated local cache. A cold cache shows a monogram
   until the helper publishes the image; no remote Image fallback is used.
-- Keep all `*.qml` files when copying an installation, including `PlainText.qml`.
-- A one-time `computeStandingsRows is not a function` warning at shell
-  startup is pre-existing and harmless.
+- Keep every directory listed in the `cp` line when copying an installation.
