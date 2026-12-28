@@ -44,7 +44,7 @@ test("Persistent NDJSON worker runs under python3 -I -S, handles ping/cache-scan
 
   const ready = await nextMsg()
   assert.equal(ready.event, "ready")
-  assert.equal(ready.version, "2.0.0")
+  assert.equal(ready.version, "2.1.0")
 
   proc.stdin.write(JSON.stringify({ id: 1, op: "ping" }) + "\n")
   const ping = await nextMsg()

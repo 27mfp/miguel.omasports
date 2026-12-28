@@ -297,7 +297,7 @@ class WorkerDaemon:
 
     def serve_forever(self) -> int:
         # Emit ready event so Service.qml knows the worker is live immediately.
-        self._emit({"event": "ready", "pid": os.getpid(), "version": "2.0.0"})
+        self._emit({"event": "ready", "pid": os.getpid(), "version": "2.1.0"})
         for raw_line in sys.stdin:
             if self._shutdown_event.is_set():
                 break

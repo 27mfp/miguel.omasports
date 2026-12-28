@@ -273,7 +273,7 @@ Flickable {
     RowLayout {
       Layout.fillWidth: true; spacing: Style.space(8)
       PlainText {
-        text: "OmaSports v" + (root.service ? root.service.pluginVersion : "2.0.0") + " · SQLite WAL + Stdlib Worker"
+        text: "OmaSports v" + (root.service ? root.service.pluginVersion : "2.1.0") + " · SQLite WAL + Stdlib Worker"
         color: theme.subtleText; Layout.fillWidth: true
         font.family: Style.font.family; font.pixelSize: Style.font.caption
       }

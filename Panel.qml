@@ -19,7 +19,7 @@ Panel {
   ipcTarget: "miguel.omasports"
   manageIpc: false
 
-  readonly property string pluginVersion: "2.0.0"
+  readonly property string pluginVersion: "2.1.0"
 
   property var anchorItem: null
   property var hostWidget: null

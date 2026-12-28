@@ -1,6 +1,6 @@
 {
   "name": "miguel.omasports",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "OmaSports Omarchy bar plugin development scripts (no runtime dependencies).",
   "type": "module",

@@ -18,7 +18,7 @@ Item {
   property var manifest: null
   property var pluginRegistry: null
 
-  readonly property string pluginVersion: "2.0.0"
+  readonly property string pluginVersion: "2.1.0"
 
   // ---- Navigation ----------------------------------------------------------
   property bool matchdayMode: false
