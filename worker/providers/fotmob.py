@@ -536,7 +536,8 @@ def _parse_lineup_side(side_raw: Any) -> dict[str, Any]:
 
 def _parse_lineup(content: dict[str, Any]) -> dict[str, Any] | None:
     lineup = _as_dict(content.get("lineup"))
-    if not lineup:
+    # Until the teams announce theirs, FotMob sends a guess or the previous eleven.
+    if not lineup or lineup.get("lineupType") in {"predicted", "lastStarting11"}:
         return None
     home_side = _parse_lineup_side(lineup.get("homeTeam"))
     away_side = _parse_lineup_side(lineup.get("awayTeam"))

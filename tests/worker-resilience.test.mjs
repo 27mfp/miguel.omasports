@@ -486,7 +486,7 @@ def route(url, headers):
         starters = [{"name": "Eva Real", "shirtNumber": "9", "performance": {"rating": 8.1}}]
         content = {"momentum": {"main": {"data": [{"minute": 1, "value": 5}]}}, "matchFacts": {"events": [{"type": "Goal", "time": 12, "nameStr": "Ana", "isHome": True}]},
             "stats": {"Periods": {"All": {"stats": [{"stats": [{"key": "BallPossesion", "stats": [50, 50]}, {"key": "expected_goals", "stats": ["0.9", "0.1"]}, {"key": "ShotsOnTarget", "stats": [1, 0]}]}]}}}}
-        if page["xi"]: content["lineup"] = {"homeTeam": {"formation": "4-3-3", "starters": starters}, "awayTeam": {"formation": "4-3-3", "starters": starters}}
+        if page["xi"]: content["lineup"] = {"lineupType": page.get("guess"), "homeTeam": {"formation": "4-3-3", "starters": starters}, "awayTeam": {"formation": "4-3-3", "starters": starters}}
         status, _, raw = next_data({"header": {"teams": [{"id": 1, "name": "Marítimo"}, {"id": 2, "name": "SC Braga"}], "status": page["status"]}, "content": content})
         return status, {"cache-control": "s-maxage=600", "age": page["age"]}, raw
     if feed["down"]: raise OSError("espn down")
@@ -524,6 +524,10 @@ for page["age"], left in (("100", 1), ("300", 0)):
 age(700); page["age"] = "100"; d = daemon(route); r = detail(d); age(200)
 assert detail(d, rev=r["rev"])["bundle"]["events"]["goals"] == [], "the panel is told even if neither source changed"
 page["age"] = "300"
+# FotMob's guess is not a lineup: the announced one replaces it.
+page.update(xi=True, guess="predicted"); age(700)
+assert detail(daemon(route))["bundle"]["lineup"]["home"]["formation"] == "4-4-2"
+page.update(xi=False, guess="")
 # Before kickoff ESPN's numbers are season averages, and only the elevens count.
 feed["state"] = "pre"; age(700)
 b = detail(daemon(route))["bundle"]
