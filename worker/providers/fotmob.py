@@ -340,6 +340,8 @@ def _parse_events(content: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             min_str = f"{min_str}+{e['overloadTime']}"
         player_obj = _as_dict(e.get("player"))
         player = str(e.get("nameStr") or player_obj.get("name") or player_obj.get("fullName") or "Player")
+        if player == "<TBD>":  # a goal is listed before its scorer is known
+            player = "Player"
         is_home = bool(e.get("isHome"))
 
         if etype == "Goal":

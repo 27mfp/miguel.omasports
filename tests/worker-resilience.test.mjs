@@ -517,6 +517,8 @@ assert b["stats"]["possession"] == [50, 50] and len(b["events"]["goals"]) == 1 a
 # A restart remembers how old the copy was.
 d = daemon(route); detail(d); url = "https://www.fotmob.com/match/5"
 assert 295 < time.time() - daemon(route)._resources.peek(url).as_of < 310
+from worker.providers.fotmob import parse_match_detail_bundle
+assert parse_match_detail_bundle(next_data({"content": {"matchFacts": {"events": [{"type": "Goal", "time": 28, "nameStr": "<TBD>"}]}}})[2])["events"]["goals"][0]["player"] == "Player"
 # Once FotMob's page has the final result it is used as it is.
 age(700); page["status"] = {"utcTime": ko, "finished": True, "scoreStr": "2 - 1"}
 d = daemon(route); b = detail(d)["bundle"]
