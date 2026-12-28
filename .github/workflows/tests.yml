@@ -9,11 +9,11 @@ jobs:
   node-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26.15.1
 
       - name: Unit suite (parsers, state, catalogs)
         run: node tests/sportsmodel.test.mjs
@@ -70,9 +70,9 @@ jobs:
   python-checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -91,7 +91,7 @@ jobs:
   qml-syntax:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install qmllint & QtQuick modules
         run: |
@@ -125,7 +125,7 @@ jobs:
       - name: Guard against dead self-recursive functions
         run: |
           set -e
-          if grep -nE 'function theme\.mutedColor\(c, a\) \{[[:space:]]*return theme\.mutedColor' *.qml views/*.qml components/*.qml; then
+          if grep -nE 'function theme\.mutedColor\(c, a\) \{[[:space:]]*return theme\.mutedColor' ./*.qml views/*.qml components/*.qml; then
             echo "::error::dead self-recursive theme.mutedColor declarations found"
             exit 1
           fi
