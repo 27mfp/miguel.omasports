@@ -14,14 +14,28 @@ Layer 3: Free post-session OpenF1 stints (https://api.openf1.org/v1/stints)
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import time
-from datetime import datetime
-from typing import Any
+import unicodedata
+from typing import TYPE_CHECKING, Any
 
-from worker.http_pool import KeepAliveHTTPSPool
-from worker.security import DATA_HOSTS
+from worker.resources import (
+    Resource,
+    ResourceCache,
+    fixed_ttl,
+    load_json,
+    parse_time,
+    round_result,
+    schedule_ttl,
+)
+
+if TYPE_CHECKING:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from worker.http_pool import KeepAliveHTTPSPool
+
+POLL_FLOOR = 20.0
+LIVE_FEED_MAX_AGE = 1800.0
 
 OPENF1_HOSTS = frozenset({"api.openf1.org"})
 
@@ -77,6 +91,36 @@ COUNTRY_ISO = {
     "portim": "pt",
 }
 
+# Jolpica reports a driver's nationality, never a country.
+NATIONALITY_ISO = {
+    "american": "us",
+    "argentine": "ar",
+    "argentinian": "ar",
+    "australian": "au",
+    "austrian": "at",
+    "belgian": "be",
+    "brazilian": "br",
+    "british": "gb",
+    "canadian": "ca",
+    "chinese": "cn",
+    "danish": "dk",
+    "dutch": "nl",
+    "finnish": "fi",
+    "french": "fr",
+    "german": "de",
+    "italian": "it",
+    "japanese": "jp",
+    "mexican": "mx",
+    "monegasque": "mc",
+    "new zealander": "nz",
+    "polish": "pl",
+    "portuguese": "pt",
+    "spanish": "es",
+    "swedish": "se",
+    "swiss": "ch",
+    "thai": "th",
+}
+
 
 def _as_dict(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
@@ -101,19 +145,33 @@ def _to_int(v: Any, default: int = 0) -> int:
         return default
 
 
-def parse_espn_f1_live(raw: bytes | str) -> dict[str, Any]:
+def _to_points(v: Any) -> int | float:
+    """Championship points come in halves after a shortened race."""
+    try:
+        points = float(v)
+    except (TypeError, ValueError):
+        return 0
+    return int(points) if points.is_integer() else points
+
+
+def _is_live(event: Any) -> bool:
+    return any(
+        _as_dict(_as_dict(_as_dict(comp).get("status")).get("type")).get("state") == "in"
+        for comp in _as_list(_as_dict(event).get("competitions"))
+    )
+
+
+def parse_espn_f1_live(raw: bytes | str | dict[str, Any]) -> dict[str, Any]:
     """Parse ESPN's free F1 scoreboard for live sessions and 22-driver running order."""
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
-        return {}
-    if not isinstance(data, dict):
+        data = load_json(raw)
+    except ValueError:
         return {}
     events = _as_list(data.get("events"))
     if not events:
         return {}
 
-    ev = _as_dict(events[0])
+    ev = _as_dict(next((e for e in events if _is_live(e)), events[0]))
     if not ev:
         return {}
     circuit = _as_dict(ev.get("circuit"))
@@ -177,7 +235,7 @@ def parse_espn_f1_live(raw: bytes | str) -> dict[str, Any]:
             pos = _to_int(c.get("order"), idx + 1)
             full_name = str(ath.get("displayName") or ath.get("fullName") or "Driver")
             short_name = str(ath.get("shortName") or full_name)
-            abbr = str(ath.get("abbreviation") or full_name.split()[-1][:3]).upper()[:3]
+            abbr = _driver_code(ath.get("abbreviation") or full_name.split()[-1])
             team_name = str(veh.get("manufacturer") or veh.get("team") or "")
             flag_obj = _as_dict(ath.get("flag"))
             running_order.append(
@@ -206,10 +264,16 @@ def parse_espn_f1_live(raw: bytes | str) -> dict[str, Any]:
     }
 
 
-def parse_jolpica_winners(raw: bytes | str) -> dict[str, dict[str, Any]]:
+def _driver_code(name: Any) -> str:
+    """"Hülkenberg" -> "HUL", the form Jolpica and OpenF1 use."""
+    plain = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode()
+    return plain.upper()[:3]
+
+
+def parse_jolpica_winners(raw: bytes | str | dict[str, Any]) -> dict[str, dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
+        data = load_json(raw)
+    except ValueError:
         return {}
     races = _as_list(_as_dict(_as_dict(_as_dict(data).get("MRData")).get("RaceTable")).get("Races"))
     out: dict[str, dict[str, Any]] = {}
@@ -242,13 +306,13 @@ def parse_jolpica_winners(raw: bytes | str) -> dict[str, dict[str, Any]]:
 
 
 def parse_jolpica_calendar(
-    raw: bytes | str,
+    raw: bytes | str | dict[str, Any],
     winners: dict[str, dict[str, Any]],
     espn_live: dict[str, Any],
 ) -> list[dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
+        data = load_json(raw)
+    except ValueError:
         return []
     races = _as_list(_as_dict(_as_dict(_as_dict(data).get("MRData")).get("RaceTable")).get("Races"))
     now = time.time()
@@ -266,15 +330,11 @@ def parse_jolpica_calendar(
         if winner:
             status = "finished"
         else:
-            try:
-                dt = datetime.fromisoformat(race_iso.replace("Z", "+00:00"))
-                ts = dt.timestamp()
-                if now > ts + 3 * 3600:
-                    status = "finished"
-                elif now >= ts:
-                    status = "live"
-            except ValueError:
-                pass
+            ts = parse_time(race_iso)
+            if ts is not None and now > ts + 3 * 3600:
+                status = "finished"
+            elif ts is not None and now >= ts:
+                status = "live"
 
         race_name = str(r.get("raceName") or "Grand Prix")
         circuit = _as_dict(r.get("Circuit"))
@@ -309,7 +369,7 @@ def parse_jolpica_calendar(
         sessions.append({"name": "Grand Prix (Race)", "shortName": "Race", "time": race_iso})
 
         m_obj: dict[str, Any] = {
-            "id": f"f1-2026-{round_num}",
+            "id": f"f1-{r.get('season') or race_iso[:4]}-{round_num}",
             "sport": "f1",
             "leagueId": "f1",
             "leagueName": "Formula 1",
@@ -346,7 +406,7 @@ def parse_jolpica_calendar(
             "statusReason": (
                 f"Winner: {winner['driverName']}"
                 if winner
-                else ("LIVE" if status == "live" else "Scheduled")
+                else ("LIVE" if status == "live" else ("Official" if status == "finished" else "Scheduled"))
             ),
             "liveTime": str(espn_live.get("activeSession") or "RACE") if status == "live" else "",
             "time": race_iso,
@@ -358,10 +418,10 @@ def parse_jolpica_calendar(
     return matches
 
 
-def parse_jolpica_drivers(raw: bytes | str) -> list[dict[str, Any]]:
+def parse_jolpica_drivers(raw: bytes | str | dict[str, Any]) -> list[dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
+        data = load_json(raw)
+    except ValueError:
         return []
     lists = _as_list(_as_dict(_as_dict(_as_dict(data).get("MRData")).get("StandingsTable")).get("StandingsLists"))
     entries = _as_list(_as_dict(lists[0]).get("DriverStandings")) if lists else []
@@ -383,7 +443,7 @@ def parse_jolpica_drivers(raw: bytes | str) -> list[dict[str, Any]]:
                 "name": f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip(),
                 "shortName": code,
                 "abbr": code,
-                "flag": _country_iso(str(drv.get("nationality") or ""), ""),
+                "flag": NATIONALITY_ISO.get(str(drv.get("nationality") or "").strip().lower(), ""),
                 "teamId": con_id,
                 "teamName": str(con.get("name") or ""),
                 "played": _to_int(d.get("wins")),
@@ -392,17 +452,29 @@ def parse_jolpica_drivers(raw: bytes | str) -> list[dict[str, Any]]:
                 "losses": 0,
                 "gd": str(con.get("name") or ""),
                 "pts": f"{d.get('points', '0')} PTS",
-                "pointsNum": _to_int(d.get("points")),
+                "pointsNum": _to_points(d.get("points")),
                 "zone": "europe" if pos == 1 else ("playin" if pos <= 3 else ""),
             }
         )
     return rows
 
 
-def parse_jolpica_constructors(raw: bytes | str) -> list[dict[str, Any]]:
+def with_constructors(live: dict[str, Any], drivers: list[dict[str, Any]]) -> dict[str, Any]:
+    """ESPN's tower rarely names the team, so take it from the driver standings."""
+    by_code = {str(d["abbr"]): d for d in drivers}
+    order: list[dict[str, Any]] = []
+    for row in live.get("runningOrder") or []:
+        driver = by_code.get(str(row["code"]))
+        if driver and not row["constructorId"]:
+            row = {**row, "constructorId": driver["teamId"], "constructorName": driver["teamName"]}
+        order.append(row)
+    return {**live, "runningOrder": order} if order else live
+
+
+def parse_jolpica_constructors(raw: bytes | str | dict[str, Any]) -> list[dict[str, Any]]:
     try:
-        data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
-    except (json.JSONDecodeError, TypeError):
+        data = load_json(raw)
+    except ValueError:
         return []
     lists = _as_list(_as_dict(_as_dict(_as_dict(data).get("MRData")).get("StandingsTable")).get("StandingsLists"))
     entries = _as_list(_as_dict(lists[0]).get("ConstructorStandings")) if lists else []
@@ -430,7 +502,7 @@ def parse_jolpica_constructors(raw: bytes | str) -> list[dict[str, Any]]:
                 "losses": 0,
                 "gd": str(con.get("nationality") or ""),
                 "pts": f"{c.get('points', '0')} PTS",
-                "pointsNum": _to_int(c.get("points")),
+                "pointsNum": _to_points(c.get("points")),
                 "zone": "europe" if pos == 1 else ("playin" if pos <= 3 else ""),
             }
         )
@@ -488,77 +560,110 @@ def parse_openf1_stints(stints_raw: bytes | str, drivers_raw: bytes | str) -> li
     return out[:22]
 
 
+def _live_ttl(live: dict[str, Any], now: float) -> float:
+    state = {"in": "live", "pre": "upcoming"}
+    sessions = [{"status": state.get(s["state"], "finished"), "time": s["time"]} for s in live.get("sessions", [])]
+    return schedule_ttl(sessions, now)
+
+
+def _jolpica(raw: bytes) -> dict[str, Any]:
+    return load_json(raw, "MRData")
+
+
+def _calendar_text(raw: bytes) -> str:
+    """Keep the body as text once it is known to be good; its parser needs other parts too."""
+    _jolpica(raw)
+    return raw.decode("utf-8", errors="replace")
+
+
+def _openf1_text(raw: bytes) -> str:
+    if not isinstance(json.loads(raw), list):
+        raise ValueError("unexpected provider response")
+    return raw.decode("utf-8", errors="replace")
+
+
 def fetch_f1_round(
-    pool: KeepAliveHTTPSPool,
-    executor: concurrent.futures.ThreadPoolExecutor,
+    source: ResourceCache | KeepAliveHTTPSPool,
+    executor: ThreadPoolExecutor,
     *,
     openf1_token: str = "",
+    force: bool = False,
 ) -> dict[str, Any]:
     """Fetch 3-layer F1 snapshot (ESPN Live + Jolpica Season + OpenF1 Stints)."""
+    resources = source if isinstance(source, ResourceCache) else ResourceCache(source)
 
-    def get_espn_live() -> dict[str, Any]:
-        try:
-            _, _, raw = pool.get(
-                "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard",
-                allowed_hosts=DATA_HOSTS,
-                max_bytes=2 * 1024 * 1024,
-                timeout=10.0,
-            )
-            return parse_espn_f1_live(raw)
-        except Exception:
-            return {}
+    def jolpica(path: str, parse: Any, seconds: float) -> Resource | None:
+        return resources.get(
+            f"https://api.jolpi.ca/ergast/f1/{path}",
+            parse,
+            ttl=fixed_ttl(seconds),
+            floor=POLL_FLOOR,
+            force=force,
+            timeout=12.0,
+        )
 
-    def get_jolpica(path: str) -> bytes:
-        try:
-            _, _, raw = pool.get(
-                f"https://api.jolpi.ca/ergast/f1/{path}",
-                allowed_hosts=DATA_HOSTS,
-                max_bytes=2 * 1024 * 1024,
-                timeout=12.0,
-            )
-            return raw
-        except Exception:
-            return b""
+    def openf1(path: str) -> Resource | None:
+        return resources.get(
+            f"https://api.openf1.org/v1/{path}?session_key=latest",
+            _openf1_text,
+            ttl=fixed_ttl(300.0),
+            floor=POLL_FLOOR,
+            force=force,
+            max_bytes=1024 * 1024,
+            timeout=8.0,
+            allowed_hosts=OPENF1_HOSTS,
+            extra_headers={"Authorization": f"Bearer {openf1_token}"} if openf1_token else None,
+        )
 
-    def get_openf1_stints() -> list[dict[str, Any]]:
-        hdrs = {"Authorization": f"Bearer {openf1_token}"} if openf1_token else None
-        try:
-            _, _, st_raw = pool.get(
-                "https://api.openf1.org/v1/stints?session_key=latest",
-                allowed_hosts=OPENF1_HOSTS,
-                max_bytes=1024 * 1024,
-                timeout=8.0,
-                extra_headers=hdrs,
-            )
-            _, _, drv_raw = pool.get(
-                "https://api.openf1.org/v1/drivers?session_key=latest",
-                allowed_hosts=OPENF1_HOSTS,
-                max_bytes=1024 * 1024,
-                timeout=8.0,
-                extra_headers=hdrs,
-            )
-            return parse_openf1_stints(st_raw, drv_raw)
-        except Exception:
-            return []
+    f_live = executor.submit(
+        resources.get,
+        "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard",
+        lambda raw: parse_espn_f1_live(load_json(raw, "events")),
+        ttl=_live_ttl,
+        floor=POLL_FLOOR,
+        force=force,
+    )
+    f_cal = executor.submit(jolpica, "current.json", _calendar_text, 6 * 3600.0)
+    f_win = executor.submit(
+        jolpica, "current/results/1.json?limit=100", lambda raw: parse_jolpica_winners(_jolpica(raw)), 900.0
+    )
+    f_drv = executor.submit(
+        jolpica, "current/driverStandings.json", lambda raw: parse_jolpica_drivers(_jolpica(raw)), 900.0
+    )
+    f_con = executor.submit(
+        jolpica, "current/constructorStandings.json", lambda raw: parse_jolpica_constructors(_jolpica(raw)), 900.0
+    )
+    f_stints = executor.submit(openf1, "stints")
+    f_names = executor.submit(openf1, "drivers")
 
-    f_espn = executor.submit(get_espn_live)
-    f_cal = executor.submit(get_jolpica, "current.json")
-    f_win = executor.submit(get_jolpica, "current/results.json?limit=100")
-    f_drv = executor.submit(get_jolpica, "current/driverStandings.json")
-    f_con = executor.submit(get_jolpica, "current/constructorStandings.json")
-    f_stints = executor.submit(get_openf1_stints)
+    live, calendar, winners = f_live.result(), f_cal.result(), f_win.result()
+    drivers, constructors = f_drv.result(), f_con.result()
+    stints, names = f_stints.result(), f_names.result()
+    feed = live.data if live else {}
+    outdated = bool(live and live.stale and time.time() - live.checked_at > LIVE_FEED_MAX_AGE)
+    if outdated and feed.get("isLive"):
+        feed = {}  # a frozen lap and order; the race clock decides from here on
+    live_data = with_constructors(feed, drivers.data if drivers else [])
 
-    espn_live = f_espn.result()
-    winners = parse_jolpica_winners(f_win.result())
-    matches = parse_jolpica_calendar(f_cal.result(), winners, espn_live)
-    drivers = parse_jolpica_drivers(f_drv.result())
-    constructors = parse_jolpica_constructors(f_con.result())
-    stints = f_stints.result()
+    races = parse_jolpica_calendar(calendar.data, winners.data if winners else {}, live_data) if calendar else []
+    if outdated and any(race["status"] == "live" for race in races):
+        live_data = {}  # an earlier session's order is not this race's
 
-    return {
-        "sport": "f1",
-        "matches": matches,
-        "standings": {"Drivers": drivers, "Constructors": constructors},
-        "f1Live": espn_live,
-        "f1Stints": stints,
-    }
+    return round_result(
+        {
+            "sport": "f1",
+            "matches": races,
+            "standings": {
+                "Drivers": drivers.data if drivers else [],
+                "Constructors": constructors.data if constructors else [],
+            },
+            "f1Live": live_data,
+            "f1Stints": parse_openf1_stints(stints.data, names.data) if stints and names else [],
+        },
+        {
+            "matches": [calendar, live, winners],
+            "standings": [drivers, constructors],
+            "stints": [stints, names],
+        },
+        "matches",
+    )

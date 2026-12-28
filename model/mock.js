@@ -213,7 +213,7 @@ function mockF1Drivers() {
   var data = [
     ["1", "norris", "Lando Norris", "NOR", "\ud83c\uddec\ud83c\udde7", "mclaren", "McLaren", "234 PTS"],
     ["2", "piastri", "Oscar Piastri", "PIA", "\ud83c\udde6\ud83c\uddfa", "mclaren", "McLaren", "226 PTS"],
-    ["3", "verstappen", "Max Verstappen", "VER", "\ud83c\uddf3\ud83c\uddf1", "red_bull", "Red Bull Racing", "210 PTS"],
+    ["3", "max_verstappen", "Max Verstappen", "VER", "\ud83c\uddf3\ud83c\uddf1", "red_bull", "Red Bull Racing", "210 PTS"],
     ["4", "hamilton", "Lewis Hamilton", "HAM", "\ud83c\uddec\ud83c\udde7", "ferrari", "Ferrari", "152 PTS"],
     ["5", "leclerc", "Charles Leclerc", "LEC", "\ud83c\uddf2\ud83c\udde8", "ferrari", "Ferrari", "148 PTS"]
   ]

@@ -12,7 +12,7 @@ import ".."
 //   - MLB      -> DiamondWidget (82x82 bases + B-S-O + Linescore + Win-Prob)
 //   - NFL      -> DriveBar (100-yd field + Red Zone wash + Timeouts + Win-Prob)
 //   - F1       -> CircuitMap (Vector track + live P1-P22 tower + Sessions + Stints)
-//   - NBA/NHL  -> Quarter/Period Linescores + Top Game Leaders
+//   - NBA/NFL/NHL -> Quarter/Period Linescores + Top Game Leaders
 Rectangle {
   id: root
 
@@ -57,7 +57,7 @@ Rectangle {
       VectorIcon { name: root.sport; iconSize: Style.space(12); color: Commons.Color.accent }
 
       PlainText {
-        text: root.match ? ((root.match.leagueName || Fmt.sportLabel(root.sport)) + (root.match.round ? " · " + root.match.round : "")) : ""
+        text: root.match ? ((root.match.leagueName || Fmt.sportLabel(root.sport)) + (root.match.round ? " · " + (isNaN(root.match.round) ? "" : "Round ") + root.match.round : "")) : ""
         color: theme.mutedText
         font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
         Layout.fillWidth: true; elide: Text.ElideRight
@@ -172,7 +172,7 @@ Rectangle {
         PlainText {
           visible: !root.isLive
           Layout.alignment: Qt.AlignHCenter
-          text: root.match ? (root.match.statusReason || Model.formatMatchDate(root.match.time)) : ""
+          text: root.match ? Fmt.matchStateText(root.match, Model.formatMatchDate(root.match.time), root.scoreHidden) : ""
           color: theme.mutedText
           font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
         }
@@ -213,13 +213,8 @@ Rectangle {
       Layout.fillWidth: true
       sourceComponent: Component {
         PitchStage {
+          service: root.service
           match: root.match
-          details: root.service ? root.service.matchDetails[root.matchId] : null
-          events: root.service ? root.service.matchEvents[root.matchId] : null
-          stats: root.service ? root.service.matchStats[root.matchId] : null
-          momentum: (root.service && root.service.matchMomentum[root.matchId]) || []
-          shotmap: (root.service && root.service.matchShotmap[root.matchId]) || []
-          lineup: root.service ? root.service.matchLineup[root.matchId] : null
           scoreHidden: root.scoreHidden
           activeSubTab: root.service ? root.service.activePitchSubTab : "overview"
           onActiveSubTabChanged: if (root.service) root.service.activePitchSubTab = activeSubTab
@@ -228,7 +223,7 @@ Rectangle {
     }
 
     Loader {
-      visible: root.sport === "mlb" && (root.isLive || root.isFinished)
+      visible: root.sport === "mlb" && !root.scoreHidden && (root.isLive || root.isFinished)
       active: visible
       Layout.fillWidth: true
       sourceComponent: Component {
@@ -240,7 +235,7 @@ Rectangle {
     }
 
     Loader {
-      visible: root.sport === "nfl" && (root.isLive || root.isFinished)
+      visible: root.sport === "nfl" && !root.scoreHidden && !!(root.match && root.match.situation) // no drive outside a game in progress
       active: visible
       Layout.fillWidth: true
       sourceComponent: Component {
@@ -258,9 +253,7 @@ Rectangle {
       sourceComponent: Component {
         CircuitMap {
           race: root.match
-          f1Live: root.service ? root.service.f1Live : null
-          f1Stints: root.service ? root.service.f1Stints : []
-          favoriteIds: root.service ? root.service.selectedTeamIds : []
+          service: root.service
           scoreHidden: root.scoreHidden
           activeSubTab: root.service ? root.service.activeF1SubTab : "tower"
           onActiveSubTabChanged: if (root.service) root.service.activeF1SubTab = activeSubTab
@@ -270,7 +263,7 @@ Rectangle {
 
     // NBA / NHL Quarter/Period Linescores + Top Leaders
     ColumnLayout {
-      visible: (root.sport === "nba" || root.sport === "nhl") && !root.scoreHidden && (root.isLive || root.isFinished)
+      visible: (root.sport === "nba" || root.sport === "nhl" || root.sport === "nfl") && !root.scoreHidden && (root.isLive || root.isFinished)
       Layout.fillWidth: true
       spacing: Style.space(5)
 
@@ -278,7 +271,7 @@ Rectangle {
         visible: !!(root.match && root.match.linescores && root.match.linescores.home && root.match.linescores.home.length > 0)
         Layout.fillWidth: true; spacing: Style.space(6)
         PlainText {
-          text: root.sport === "nba" ? "QUARTERS" : "PERIODS"
+          text: root.sport === "nhl" ? "PERIODS" : "QUARTERS"
           color: theme.subtleText; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: true
         }
         Repeater {
@@ -289,7 +282,7 @@ Rectangle {
             radius: 4; color: theme.elevatedColor
             PlainText {
               id: qTxt; anchors.centerIn: parent
-              text: (root.sport === "nba" ? "Q" : "P") + (index + 1) + " " + root.match.linescores.home[index] + "-" + root.match.linescores.away[index]
+              text: Fmt.periodLabel(root.sport, index, root.match ? root.match.statusReason : "") + " " + Fmt.lineScore(root.match, "home", index) + "-" + Fmt.lineScore(root.match, "away", index)
               color: Commons.Color.foreground
               font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
             }

@@ -45,6 +45,11 @@ const steps = [
     cmd: "node tests/manifest.mjs"
   },
   {
+    name: "Worker Resilience & Polling Budget",
+    file: "tests/worker-resilience.test.mjs",
+    cmd: "node tests/worker-resilience.test.mjs"
+  },
+  {
     name: "Release Payload Guard",
     file: "tests/release-guard.mjs",
     cmd: "node tests/release-guard.mjs"

@@ -11,7 +11,7 @@ UI changes on a headless output rather than the live desktop.
   `xdg-open`, and optional `notify-send`. Do not add npm or PyPI runtime
   dependencies.
 - Never weaken URL allowlists, path validation, byte ceilings, process-group
-  cleanup, or markup escaping in `secure_io.py`, `NetworkProcess.qml`,
+  cleanup, or markup escaping in `worker/`, `secure_io.py`, `NetworkProcess.qml`,
   `SecureProcess.qml`, or the model text helpers.
 
 ## Quality gate
@@ -32,8 +32,8 @@ node tests/ui-session.mjs -- node tests/interaction.mjs
 Python checks are optional locally and run in CI:
 
 ```bash
-uvx ruff check secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
-uvx mypy secure_io.py tests/security-helper.py tests/diff.py tests/crop.py
+uvx ruff check secure_io.py worker tests/security-helper.py tests/diff.py tests/crop.py
+uvx --with pillow mypy
 ```
 
 ## Fixtures

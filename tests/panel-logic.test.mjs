@@ -168,3 +168,28 @@ test("panel detail selection and reconciliation are pure", () => {
   assert.equal(liveScored.allMatches[0].awayScore, 1)
   assert.equal(liveScored.allMatches[0].scoreText, "2–1")
 })
+
+test("the scheduler wakes for the next start and backs off after failures", () => {
+  const now = Date.parse("2026-12-28T12:00:00Z"), at = min => ({ status: "upcoming", time: new Date(now + min * 60_000).toISOString() })
+  assert.equal(Policy.nextStartDelay([], now), Infinity)
+  assert.equal(Policy.nextStartDelay([at(60), at(300)], now), 46 * 60_000)
+  assert.equal(Policy.nextStartDelay([at(10)], now), 10 * 60_000)
+  assert.equal(Policy.nextStartDelay([at(-5)], now), 60_000)
+  assert.equal(Policy.nextStartDelay([at(-400), { ...at(5), status: "finished" }], now), Infinity)
+  assert.deepEqual([0, 1, 2, 3, 9].map(n => Policy.retryDelay(300_000, n)), [300_000, 60_000, 120_000, 240_000, 300_000])
+})
+
+test("source problems and the footer say what is on screen and how old it is", () => {
+  assert.equal(Policy.sourceProblem([], false, 0), "")
+  assert.equal(Policy.sourceProblem(["matches"], true, 0), "Scores could not be refreshed.")
+  assert.equal(Policy.sourceProblem(["matches"], false, 2), "Some leagues could not be refreshed.")
+  assert.equal(Policy.sourceProblem(["standings"], false, 0), "Standings could not be refreshed.")
+  assert.equal(Policy.sourceProblem(["stints"], false, 0), "")
+  const s = { nowMs: 600_000, lastUpdatedMs: 300_000 }
+  assert.equal(Policy.footerLabel({ loading: true }), "LOADING…")
+  assert.equal(Policy.footerLabel({}), "WAITING")
+  assert.equal(Policy.footerLabel(s), "SYNCED · 5 min ago")
+  assert.equal(Policy.footerLabel({ ...s, live: true }), "LIVE · 5 min ago")
+  assert.equal(Policy.footerLabel({ ...s, loadedFromCache: true }), "CACHED · 5 min ago")
+  assert.equal(Policy.footerLabel({ ...s, errorMessage: "Offline." }), "Offline. · 5 min ago")
+})

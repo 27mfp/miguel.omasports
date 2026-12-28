@@ -27,6 +27,7 @@ Item {
   readonly property bool isFinished: !!(root.match && root.match.status === "finished")
   readonly property bool isFollowed: !!(root.service && root.match && Fmt.isFollowedInState(root.match, root.service.savedState))
   readonly property bool scoreHidden: !!(root.service && root.match && root.service.isMatchScoreHidden(root.match))
+  readonly property string dayText: root.isLive || !root.match ? "" : Fmt.rowDay(root.match.time, root.service ? root.service.nowMs : 0)
   readonly property string matchId: root.match ? String(root.match.id || "") : ""
 
   implicitHeight: rowCol.implicitHeight
@@ -84,7 +85,7 @@ Item {
           visible: !root.isLive
           Layout.fillWidth: true
           text: root.isFinished
-            ? (root.sport === "f1" ? (root.match && root.match.round ? root.match.round.replace("Round ", "R") : "FT") : (root.match && root.match.statusReason ? root.match.statusReason : "FT"))
+            ? (root.sport === "f1" ? (root.match && root.match.round ? root.match.round.replace("Round ", "R") : "FT") : (root.match && root.match.statusReason && !root.scoreHidden ? root.match.statusReason : "FT"))
             : Model.formatKickoff(root.match ? root.match.time : "")
           color: root.isFinished ? theme.subtleText : Commons.Color.foreground
           font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: !root.isFinished; font.features: theme.tnumFeatures
@@ -93,10 +94,10 @@ Item {
         }
 
         Row {
-          visible: root.showSportBadge
+          visible: root.showSportBadge || root.dayText !== ""
           spacing: Style.space(3)
-          VectorIcon { name: root.sport; iconSize: Style.space(10); color: theme.subtleText; anchors.verticalCenter: parent.verticalCenter }
-          PlainText { text: Fmt.sportLabel(root.sport); color: theme.subtleText; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+          VectorIcon { visible: root.showSportBadge; name: root.sport; iconSize: Style.space(10); color: theme.subtleText; anchors.verticalCenter: parent.verticalCenter }
+          PlainText { text: root.dayText || Fmt.sportLabel(root.sport); color: theme.subtleText; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
         }
       }
 
@@ -127,7 +128,7 @@ Item {
             color: Commons.Color.foreground
             Layout.fillWidth: true; elide: Text.ElideRight
             font.family: Style.font.family; font.pixelSize: Style.font.bodySmall
-            font.bold: root.isFollowed || (!root.scoreHidden && root.isFinished && root.match && root.match.homeScore > root.match.awayScore)
+            font.bold: root.sport !== "f1" && !root.scoreHidden && root.isFinished && root.match && root.match.homeScore > root.match.awayScore
           }
           // Miniature 16x16 rotated 3-base MLB diamond strictly matching DiamondWidget (top=2nd, right=1st, left=3rd)
           Item {
@@ -230,13 +231,8 @@ Item {
             Layout.fillWidth: true
             sourceComponent: Component {
               PitchStage {
+                service: root.service
                 match: root.match
-                details: root.service ? root.service.matchDetails[root.matchId] : null
-                events: root.service ? root.service.matchEvents[root.matchId] : null
-                stats: root.service ? root.service.matchStats[root.matchId] : null
-                momentum: (root.service && root.service.matchMomentum[root.matchId]) || []
-                shotmap: (root.service && root.service.matchShotmap[root.matchId]) || []
-                lineup: root.service ? root.service.matchLineup[root.matchId] : null
                 scoreHidden: root.scoreHidden
               }
             }
@@ -279,11 +275,6 @@ Item {
     z: -1
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
-    onClicked: {
-      root.toggleExpand()
-      if (!root.expanded && root.service && root.match && root.sport === "football" && root.match.pageUrl) {
-        root.service.fetchMatchDetail(root.match.id, root.match.pageUrl, false)
-      }
-    }
+    onClicked: root.toggleExpand()
   }
 }

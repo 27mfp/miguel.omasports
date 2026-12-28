@@ -24,6 +24,24 @@ BarWidget {
     return _storeService
   }
 
+  // The bar entry owns these settings; the Service persists what the panel changes.
+  function pushSettings() { if (service && service.applyWidgetSettings) service.applyWidgetSettings(root.settings) }
+
+  Connections {
+    target: root.service
+    ignoreUnknownSignals: true
+    function onPreferenceChanged(key, value) {
+      var current = root.settings || {}
+      if (current[key] === undefined || current[key] === value) return
+      var entry = {}
+      for (var name in current) entry[name] = current[name]
+      entry[key] = value
+      root.settings = entry
+      var shellObj = root.bar && root.bar.shell
+      if (shellObj && typeof shellObj.updateEntryInline === "function") shellObj.updateEntryInline(root.moduleName, entry)
+    }
+  }
+
   // Shape contract for Omarchy shell.summon/hide/toggle routing
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
@@ -32,7 +50,6 @@ BarWidget {
   readonly property string favoriteLiveState: service ? String(service.favoriteLiveState || "") : ""
   readonly property string favoriteSummary: service ? String(service.favoriteSummary || "") : ""
   readonly property var verticalPill: service ? service.verticalPill : ({ top: "", bottom: "" })
-  readonly property int liveCount: service ? Number(service.liveCount || 0) : 0
   readonly property string sportKey: service ? String(service.barSportKey || "football") : "football"
 
   readonly property bool showBarTicker: service ? service.showBarTicker === true : (setting("showBarTicker", true) === true)
@@ -66,10 +83,16 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   onBarChanged: injectPanel()
-  onSettingsChanged: injectPanel()
-  onServiceChanged: injectPanel()
+  onSettingsChanged: { injectPanel(); pushSettings() }
+  onServiceChanged: { injectPanel(); pushSettings() }
 
-  Component.onCompleted: Store.subscribe(function(s) { root._storeService = s })
+  // Unsubscribed on destruction: bars are rebuilt whenever a monitor comes or goes.
+  property var _storeListener: null
+  Component.onCompleted: {
+    _storeListener = function(s) { root._storeService = s }
+    Store.subscribe(_storeListener)
+  }
+  Component.onDestruction: if (_storeListener) Store.unsubscribe(_storeListener)
 
   Loader {
     id: panelLoader
@@ -85,6 +108,8 @@ BarWidget {
     bar: root.bar
     text: ""
     labelVisible: false
+    // The icon is drawn below, so the shell cannot infer it from the empty text.
+    hasVisualContent: true
     active: root.opened
     fixedWidth: root.hasHorizontalTicker ? (hTickerRow.implicitWidth + Style.space(14)) : (root.vertical ? -1 : Style.bar.iconSlot)
     fixedHeight: root.hasVerticalPill ? (vPillCol.implicitHeight + Style.space(8)) : (root.vertical ? Style.bar.iconSlot : -1)
@@ -152,18 +177,16 @@ BarWidget {
   // Subtle live dot on icon-only state (strictly respects reduceMotion!)
   Rectangle {
     id: liveDot
-    visible: !root.hasHorizontalTicker && !root.hasVerticalPill && (root.favoriteLive || root.liveCount > 0)
+    visible: !root.hasHorizontalTicker && !root.hasVerticalPill && root.favoriteLive
     anchors.bottom: parent.bottom
     anchors.right: parent.right
     anchors.margins: Math.max(1, Math.round(Style.space(1)))
     width: Style.space(6)
     height: width
     radius: width / 2
-    color: root.favoriteLive
-      ? (root.favoriteLiveState === "leading" ? theme.positiveColor
-          : (root.favoriteLiveState === "trailing" ? theme.negativeColor
-              : (root.favoriteLiveState === "tied" ? theme.warningColor : theme.liveColor)))
-      : Commons.Color.accent
+    color: root.favoriteLiveState === "leading" ? theme.positiveColor
+      : (root.favoriteLiveState === "trailing" ? theme.negativeColor
+          : (root.favoriteLiveState === "tied" ? theme.warningColor : theme.liveColor))
     border.width: 1
     border.color: theme.mutedColor(Commons.Color.background, 0.55)
 

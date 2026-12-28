@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import gzip
 import http.client
 import math
+import socket
 import ssl
 import threading
+import time
 import urllib.parse
 import zlib
 
@@ -21,6 +22,7 @@ from worker.security import FETCH_HARD_MAX_BYTES, SecurityError, validate_https_
 
 MAX_REDIRECTS = 5
 MAX_CONNS_PER_HOST = 4
+MAX_IDLE_SECONDS = 30.0
 DEFAULT_UA = "OmaSports/2.0"
 _SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 
@@ -37,22 +39,29 @@ class KeepAliveHTTPSPool:
     """Bounded per-host keep-alive HTTPSConnection pool."""
 
     def __init__(self) -> None:
-        self._ctx = ssl.create_default_context()
+        self._ctx: ssl.SSLContext | None = None
         self._lock = threading.Lock()
-        self._pools: dict[str, collections.deque[http.client.HTTPSConnection]] = {}
+        self._pools: dict[str, collections.deque[tuple[http.client.HTTPSConnection, float]]] = {}
+        self._moved: dict[str, str] = {}
         self._closed = False
 
-    def _acquire(self, host: str, timeout: float) -> http.client.HTTPSConnection:
+    def _acquire(self, host: str, timeout: float, *, fresh: bool = False) -> http.client.HTTPSConnection:
         with self._lock:
             if self._closed:
                 raise SecurityError("HTTPS pool is closed")
             queue = self._pools.get(host)
-            if queue:
-                conn = queue.popleft()
+            while queue:
+                # Newest first; servers and NATs silently drop idle connections.
+                conn, released = queue.pop()
+                if fresh or time.monotonic() - released > MAX_IDLE_SECONDS:
+                    conn.close()
+                    continue
                 conn.timeout = timeout
                 if conn.sock is not None:
                     conn.sock.settimeout(timeout)
                 return conn
+            if self._ctx is None:
+                self._ctx = ssl.create_default_context()
         return http.client.HTTPSConnection(host, 443, timeout=timeout, context=self._ctx)
 
     def _release(self, host: str, conn: http.client.HTTPSConnection) -> None:
@@ -62,7 +71,7 @@ class KeepAliveHTTPSPool:
                 return
             queue = self._pools.setdefault(host, collections.deque())
             if len(queue) < MAX_CONNS_PER_HOST:
-                queue.append(conn)
+                queue.append((conn, time.monotonic()))
                 return
         conn.close()
 
@@ -73,7 +82,7 @@ class KeepAliveHTTPSPool:
             self._pools.clear()
         for queue in pools:
             while queue:
-                conn = queue.popleft()
+                conn, _ = queue.popleft()
                 with contextlib.suppress(OSError):
                     conn.close()
 
@@ -90,55 +99,74 @@ class KeepAliveHTTPSPool:
         if parsed.query:
             target = f"{target}?{parsed.query}"
 
-        last_err: Exception | None = None
+        # `timeout` bounds the whole hop, not each socket operation: a server that
+        # trickles bytes must not hold a worker thread.
+        deadline = time.monotonic() + timeout
         for attempt in range(2):
-            conn = self._acquire(host, timeout)
-            keep_alive = False
+            conn = self._acquire(host, _remaining(deadline), fresh=attempt > 0)
+            alarm = None
             try:
+                if conn.sock is None:
+                    conn.connect()
+                # Status line and headers are read inside http.client, line by line.
+                alarm = threading.Timer(_remaining(deadline), _cut, (conn,))
+                alarm.daemon = True
+                alarm.start()
                 conn.request("GET", target, headers=headers)
                 resp = conn.getresponse()
-                status = resp.status
                 resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-                content_length = resp_headers.get("content-length")
-                if content_length:
-                    try:
-                        if int(content_length) > max_bytes:
-                            resp.close()
-                            raise SecurityError("response Content-Length exceeds byte limit")
-                    except ValueError:
-                        resp.close()
-                        raise SecurityError("invalid response Content-Length") from None
-
-                chunks: list[bytes] = []
-                total = 0
-                while True:
-                    chunk = resp.read(min(65536, max_bytes + 1 - total))
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        resp.close()
-                        raise SecurityError("response exceeded byte limit")
-                    chunks.append(chunk)
-
-                conn_hdr = resp_headers.get("connection", "").lower()
-                keep_alive = (not resp.will_close) and (conn_hdr != "close")
-                raw = b"".join(chunks)
-                if keep_alive:
-                    self._release(host, conn)
-                else:
+                raw = self._read_body(conn, resp, resp_headers, max_bytes, deadline)
+                alarm.cancel()
+                resp.close()
+                if resp.will_close or resp_headers.get("connection", "").lower() == "close":
                     conn.close()
-                return status, resp_headers, raw
-            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, BrokenPipeError, ConnectionResetError) as exc:
+                else:
+                    self._release(host, conn)
+                return resp.status, resp_headers, raw
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
                 conn.close()
-                last_err = exc
-                if attempt == 0:
-                    continue
-                raise
-            except Exception:
+                if attempt:
+                    raise
+            except BaseException:
                 conn.close()
                 raise
-        raise last_err or OSError("HTTPS request failed")
+            finally:
+                if alarm:
+                    alarm.cancel()
+        raise OSError("HTTPS request failed")
+
+    @staticmethod
+    def _read_body(
+        conn: http.client.HTTPSConnection,
+        resp: http.client.HTTPResponse,
+        resp_headers: dict[str, str],
+        max_bytes: int,
+        deadline: float,
+    ) -> bytes:
+        expected: int | None = None
+        if resp_headers.get("content-length"):
+            try:
+                expected = int(resp_headers["content-length"])
+            except ValueError:
+                raise SecurityError("invalid response Content-Length") from None
+            if expected > max_bytes:
+                raise SecurityError("response Content-Length exceeds byte limit")
+        chunks: list[bytes] = []
+        total = 0
+        while expected is None or total < expected:
+            left = _remaining(deadline)
+            if conn.sock is not None:
+                conn.sock.settimeout(left)
+            chunk = resp.read1(min(65536, max_bytes + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise SecurityError("response exceeded byte limit")
+            chunks.append(chunk)
+        if expected is not None and total < expected and resp.status != 304:
+            raise OSError("response ended early")
+        return b"".join(chunks)
 
     def get(
         self,
@@ -162,11 +190,14 @@ class KeepAliveHTTPSPool:
                 if any(ord(c) < 32 for c in key + val):
                     raise SecurityError("header contains control characters")
 
-        current_url = url
+        initial_origin = _origin_key(validate_https_url(url, allowed_hosts))
+        # FotMob answers every league and team URL with a permanent redirect to its slug.
+        current_url = self._moved.get(url, url)
         parsed = validate_https_url(current_url, allowed_hosts)
-        initial_origin = _origin_key(parsed)
         strip_credentials = False
+        permanent = True
 
+        deadline = time.monotonic() + timeout
         for _ in range(MAX_REDIRECTS + 1):
             headers: dict[str, str] = {
                 "Accept": "*/*",
@@ -185,7 +216,7 @@ class KeepAliveHTTPSPool:
                     headers[key] = val
 
             status, resp_headers, raw = self._single_hop(
-                parsed, max_bytes=max_bytes, timeout=timeout, headers=headers
+                parsed, max_bytes=max_bytes, timeout=_remaining(deadline), headers=headers
             )
 
             if status in (301, 302, 303, 307, 308):
@@ -196,15 +227,20 @@ class KeepAliveHTTPSPool:
                 next_parsed = validate_https_url(next_url, allowed_hosts)
                 if _origin_key(next_parsed) != initial_origin:
                     strip_credentials = True
+                permanent = permanent and status in (301, 308) and not strip_credentials
                 current_url = next_url
                 parsed = next_parsed
                 continue
 
+            if status >= 400:
+                self._moved.pop(url, None)
+                raise OSError(f"HTTP {status}")
+
+            if permanent and current_url != url:
+                self._moved[url] = current_url
+
             if status == 304:
                 return 304, resp_headers, b""
-
-            if status >= 400:
-                raise OSError(f"HTTP {status}")
 
             encoding = resp_headers.get("content-encoding", "").lower().strip()
             if encoding == "gzip" and raw:
@@ -215,6 +251,20 @@ class KeepAliveHTTPSPool:
             return status, resp_headers, raw
 
         raise SecurityError("too many redirects")
+
+
+def _cut(conn: http.client.HTTPSConnection) -> None:
+    """Wake a read that is past its deadline; the reading thread closes the connection."""
+    if conn.sock is not None:
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(conn.sock, socket.SHUT_RDWR)
+
+
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("request deadline exceeded")
+    return left
 
 
 def _bounded_gunzip(data: bytes, max_bytes: int) -> bytes:
@@ -241,6 +291,3 @@ def _bounded_inflate(data: bytes, max_bytes: int) -> bytes:
     if len(out) + len(tail) > max_bytes:
         raise SecurityError("decompressed deflate response exceeded byte limit")
     return out + tail
-
-
-__all__ = ["KeepAliveHTTPSPool", "gzip"]

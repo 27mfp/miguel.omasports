@@ -27,6 +27,9 @@ jobs:
       - name: Persistent worker & rich providers
         run: node tests/worker.test.mjs
 
+      - name: Worker resilience & polling budget
+        run: node tests/worker-resilience.test.mjs
+
       - name: Offline regression (frozen fixtures vs goldens)
         run: node tests/offline.mjs
 

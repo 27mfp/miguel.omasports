@@ -432,8 +432,9 @@ def _trusted_executable(tool: str) -> str:
 def launch_external_url(url: str) -> None:
     safe_url = validate_external_https_url(url)
     executable = _trusted_executable("xdg-open")
+    # xdg-open rejects "--"; the validated URL always starts with https://.
     subprocess.Popen(
-        [executable, "--", safe_url],
+        [executable, safe_url],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -446,6 +447,8 @@ def send_desktop_notification(title: str, body: str, urgency: str = "normal") ->
     urg = urgency if urgency in {"low", "normal", "critical"} else "normal"
     clean_title = "".join(ch for ch in str(title or "OmaSports") if ord(ch) >= 32)[:160]
     clean_body = "".join(ch for ch in str(body or "") if ord(ch) >= 32 or ch == "\n")[:512]
+    # The body is markup to notification daemons; provider text is not.
+    clean_body = clean_body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     subprocess.Popen(
         [executable, "-a", "OmaSports", "-u", urg, "--", clean_title, clean_body],
         stdin=subprocess.DEVNULL,

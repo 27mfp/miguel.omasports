@@ -557,6 +557,14 @@ function defaultState() {
     backgroundUpdates: true,
     showBarTicker: true,
     showSpotlight: true,
+    showNewsWire: true,
+    reduceMotion: false,
+    autoShowHudOnLive: false,
+    hudPosition: "top-right",
+    spoilerWindowHours: 0,
+    openf1TokenEnabled: false,
+    openf1Token: "",
+    broadcastUrls: {},
     refreshMinutes: 15
   }
 }
@@ -582,10 +590,12 @@ function arrayFrom(value) {
   return result
 }
 
+var MAX_LEAGUES = 12
+
 function normalizeLeagueIds(value) {
   var result = []
   var source = arrayFrom(value)
-  for (var i = 0; i < source.length && result.length < 12; i++) {
+  for (var i = 0; i < source.length && result.length < MAX_LEAGUES; i++) {
     var raw = String(source[i] || "").trim()
     // Use an array membership check rather than an object lookup: persisted
     // values are user-editable and names such as "__proto__" must not affect
@@ -741,8 +751,37 @@ function parseState(raw) {
     backgroundUpdates: parsed.backgroundUpdates !== false,
     showBarTicker: parsed.showBarTicker !== false,
     showSpotlight: parsed.showSpotlight !== false,
+    showNewsWire: parsed.showNewsWire !== false,
+    reduceMotion: parsed.reduceMotion === true,
+    autoShowHudOnLive: parsed.autoShowHudOnLive === true,
+    hudPosition: normalizeHudPosition(parsed.hudPosition),
+    spoilerWindowHours: clampSpoilerHours(parsed.spoilerWindowHours),
+    openf1TokenEnabled: parsed.openf1TokenEnabled === true,
+    openf1Token: typeof parsed.openf1Token === "string" ? parsed.openf1Token : "",
+    broadcastUrls: httpsUrlMap(parsed.broadcastUrls),
     refreshMinutes: clampRefreshMinutes(parsed.refreshMinutes)
   }
+}
+
+var HUD_POSITIONS = ["top-right", "bottom-right", "top-center"]
+
+function normalizeHudPosition(value) {
+  return HUD_POSITIONS.indexOf(value) === -1 ? HUD_POSITIONS[0] : value
+}
+
+function clampSpoilerHours(value) {
+  var hours = Math.round(Number(value))
+  return isFinite(hours) ? Math.max(0, Math.min(168, hours)) : 0
+}
+
+function httpsUrlMap(value) {
+  var out = {}
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out
+  for (var name in value) {
+    var url = String(value[name] || "")
+    if (url.indexOf("https://") === 0) out[name] = url
+  }
+  return out
 }
 
 function statePayload(sport, fbLeagues, fbTeamIds, fbTeamName, refreshMinutes, fbStandingsId, sportSettings, antiSpoiler, notifications, backgroundUpdates, showBarTicker, showSpotlight) {

@@ -111,11 +111,11 @@ Inside the panel:
 | `1`–`6` | Jump directly to Football, F1, NBA, NFL, MLB, or NHL |
 | `[` / `]` | Cycle across Matchday and all 6 sports |
 | `j` / `k` or `↑` / `↓` | Move cursor through matches |
-| `←` / `→` | Switch between Schedule, Live, Standings, and News |
+| `←` / `→` | Switch between Schedule, Live, and Standings (plus News for NBA, NFL, MLB, and NHL) |
 | `Enter` | Expand/collapse focused match details |
-| `/` | Open fuzzy Command Palette across all 6 sports |
+| `/` | Open the Command Palette across all 6 sports |
 | `s` | Toggle Anti-Spoiler Shield |
-| `h` | Toggle floating Matchday HUD |
+| `H` | Toggle floating Matchday HUD |
 | `r` | Refresh scores |
 | `Esc` | Close palette / settings / panel |
 

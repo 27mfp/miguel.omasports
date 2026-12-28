@@ -4,6 +4,7 @@ import QtQuick.Shapes
 import qs.Commons
 import qs.Commons as Commons
 import "../assets/SportsAtlas.js" as Atlas
+import "../stores/Formatters.js" as Fmt
 import ".."
 
 // Formula 1 Broadcast Command Stage (Shape.CurveRenderer):
@@ -15,13 +16,15 @@ Item {
   id: root
 
   property var race: null
-  property var f1Live: null      // { isLive, activeSession, lap, totalLaps, sessions:[], runningOrder:[] }
-  property var f1Stints: []      // [{ code, stints:[{ compound, lapStart, lapEnd, tyreAge }] }]
-  property var favoriteIds: []
+  property var service: null
+  // Live data belongs to one Grand Prix, and this stage may show another one.
+  readonly property var f1Live: Fmt.f1LiveForRace(root.service ? root.service.f1Live : null, root.race) // { isLive, lap, totalLaps, sessions:[], runningOrder:[] }
+  readonly property var f1Stints: (root.f1Live && root.service.f1Stints) || []                          // [{ code, stints:[{ compound, lapStart, lapEnd }] }]
+  readonly property var favoriteIds: (root.service && root.service.savedState.f1 && root.service.savedState.f1.teamIds) || []
   property bool scoreHidden: false
   property string activeSubTab: "tower" // "tower" | "sessions" | "stints"
 
-  Theme { id: theme }
+  Theme { id: theme; userReduceMotion: !!(root.service && root.service.reduceMotion) }
 
   readonly property var circuit: Atlas.circuitForRace(
     root.race ? root.race.raceName : "",
@@ -29,8 +32,19 @@ Item {
     root.race ? root.race.locality : "",
     root.race ? root.race.country : ""
   )
+  readonly property string winnerText: (root.race && root.race.winner && root.race.winner.code) ? "P1 " + root.race.winner.code : ""
   readonly property bool hasTower: !!(root.f1Live && root.f1Live.runningOrder && root.f1Live.runningOrder.length > 0)
-  readonly property bool hasStints: !!(root.f1Stints && root.f1Stints.length > 0)
+  readonly property bool hasStints: root.f1Stints.length > 0
+  readonly property var sessions: (root.f1Live && root.f1Live.sessions && root.f1Live.sessions.length > 0)
+    ? root.f1Live.sessions
+    : ((root.race && root.race.sessions) ? root.race.sessions : [])
+  readonly property bool showSessions: root.activeSubTab === "sessions" || (!root.scoreHidden && !root.hasTower && root.activeSubTab === "tower")
+  readonly property string statusText: {
+    if (root.showSessions) return root.sessions.length > 0 ? "" : "No session times published for this race."
+    if (root.scoreHidden) return "Hidden with the result."
+    if (root.activeSubTab === "stints" && !root.hasStints) return "Tire stints load from OpenF1 after the checkered flag."
+    return ""
+  }
 
   implicitHeight: col.implicitHeight
   height: implicitHeight
@@ -49,6 +63,7 @@ Item {
       // Vector Circuit Outline (200x110 viewBox scaled cleanly)
       Rectangle {
         id: mapBox
+        visible: !!root.circuit
         Layout.preferredWidth: Style.space(164)
         Layout.preferredHeight: Style.space(90)
         radius: theme.subtleRadius(6)
@@ -77,7 +92,7 @@ Item {
               fillColor: "transparent"
               capStyle: ShapePath.RoundCap
               joinStyle: ShapePath.RoundJoin
-              PathSvg { path: root.circuit.path }
+              PathSvg { path: root.circuit ? root.circuit.path : "" }
             }
             // Crisp racing line
             ShapePath {
@@ -86,29 +101,29 @@ Item {
               fillColor: "transparent"
               capStyle: ShapePath.RoundCap
               joinStyle: ShapePath.RoundJoin
-              PathSvg { path: root.circuit.path }
+              PathSvg { path: root.circuit ? root.circuit.path : "" }
             }
           }
 
           // Start/Finish marker (urgent dot)
           Rectangle {
             width: Style.space(6); height: Style.space(6); radius: width / 2
-            x: Math.round(root.circuit.sf[0] * mapBox.sc - width / 2)
-            y: Math.round(root.circuit.sf[1] * mapBox.sc - height / 2)
+            x: Math.round((root.circuit ? root.circuit.sf[0] : 0) * mapBox.sc - width / 2)
+            y: Math.round((root.circuit ? root.circuit.sf[1] : 0) * mapBox.sc - height / 2)
             color: theme.liveColor
             border.width: 1; border.color: Commons.Color.background
           }
           // Sector 1 & 2 subtle ticks
           Rectangle {
             width: Style.space(4); height: Style.space(4); radius: width / 2
-            x: Math.round(root.circuit.s1[0] * mapBox.sc - width / 2)
-            y: Math.round(root.circuit.s1[1] * mapBox.sc - height / 2)
+            x: Math.round((root.circuit ? root.circuit.s1[0] : 0) * mapBox.sc - width / 2)
+            y: Math.round((root.circuit ? root.circuit.s1[1] : 0) * mapBox.sc - height / 2)
             color: theme.warningColor
           }
           Rectangle {
             width: Style.space(4); height: Style.space(4); radius: width / 2
-            x: Math.round(root.circuit.s2[0] * mapBox.sc - width / 2)
-            y: Math.round(root.circuit.s2[1] * mapBox.sc - height / 2)
+            x: Math.round((root.circuit ? root.circuit.s2[0] : 0) * mapBox.sc - width / 2)
+            y: Math.round((root.circuit ? root.circuit.s2[1] : 0) * mapBox.sc - height / 2)
             color: theme.positiveColor
           }
         }
@@ -134,7 +149,7 @@ Item {
         }
 
         PlainText {
-          text: (root.race && root.race.circuitName ? root.race.circuitName : root.circuit.name)
+          text: (root.race && root.race.circuitName ? root.race.circuitName : (root.circuit ? root.circuit.name : ""))
           color: theme.mutedText
           font.family: Style.font.family; font.pixelSize: Style.font.caption
           Layout.fillWidth: true; elide: Text.ElideRight
@@ -143,12 +158,33 @@ Item {
         RowLayout {
           spacing: Style.space(8)
           PlainText {
-            text: root.circuit.lengthKm + " km · " + root.circuit.turns + " turns"
+            visible: !!root.circuit
+            text: root.circuit ? root.circuit.lengthKm + " km · " + root.circuit.turns + " turns" : ""
             color: theme.subtleText
             font.family: Style.font.family; font.pixelSize: Style.font.caption; font.features: theme.tnumFeatures
           }
           Rectangle {
-            visible: !!(root.f1Live && root.f1Live.lap > 0)
+            visible: root.scoreHidden || root.winnerText !== ""
+            implicitHeight: Style.space(18)
+            implicitWidth: winLbl.implicitWidth + Style.space(10)
+            radius: 4
+            color: theme.elevatedColor
+            PlainText {
+              id: winLbl
+              anchors.centerIn: parent
+              text: root.scoreHidden ? "Reveal" : root.winnerText
+              color: root.scoreHidden ? Commons.Color.accent : theme.podiumColor
+              font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: true
+            }
+            MouseArea {
+              anchors.fill: parent
+              enabled: root.scoreHidden || !!(root.service && root.service.antiSpoiler)
+              cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+              onClicked: if (root.service && root.race) root.service.toggleRevealScore(root.race.id)
+            }
+          }
+          Rectangle {
+            visible: !root.scoreHidden && !!(root.f1Live && root.f1Live.isLive && root.f1Live.lap > 0)
             implicitHeight: Style.space(18)
             implicitWidth: lapLbl.implicitWidth + Style.space(10)
             radius: 4
@@ -157,7 +193,7 @@ Item {
             PlainText {
               id: lapLbl
               anchors.centerIn: parent
-              text: "LAP " + root.f1Live.lap + (root.f1Live.totalLaps > 0 ? "/" + root.f1Live.totalLaps : "")
+              text: root.f1Live ? "LAP " + root.f1Live.lap + (root.f1Live.totalLaps > 0 ? "/" + root.f1Live.totalLaps : "") : ""
               color: theme.liveColor
               font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 1); font.bold: true; font.features: theme.tnumFeatures
             }
@@ -205,14 +241,7 @@ Item {
         model: root.hasTower ? root.f1Live.runningOrder.slice(0, 10) : []
         delegate: Rectangle {
           required property var modelData
-          readonly property bool isFav: {
-            var favs = root.favoriteIds || []
-            var dn = String(modelData.driverName || "").toLowerCase()
-            for (var i = 0; i < favs.length; i++) {
-              if (dn.indexOf(String(favs[i]).toLowerCase()) !== -1) return true
-            }
-            return false
-          }
+          readonly property bool isFav: Fmt.f1RowFollowed(modelData, root.favoriteIds)
           Layout.fillWidth: true
           implicitHeight: Style.space(22)
           radius: 4
@@ -255,14 +284,12 @@ Item {
 
     // ---- VIEW 2: WEEKEND SESSION TIMETABLE (FP1-RACE) ---------------------
     RowLayout {
-      visible: root.activeSubTab === "sessions" || (!root.hasTower && root.activeSubTab === "tower")
+      visible: root.showSessions
       Layout.fillWidth: true
       spacing: Style.space(4)
 
       Repeater {
-        model: (root.f1Live && root.f1Live.sessions && root.f1Live.sessions.length > 0)
-          ? root.f1Live.sessions
-          : ((root.race && root.race.sessions) ? root.race.sessions : [])
+        model: root.sessions
         delegate: Rectangle {
           required property var modelData
           readonly property string st: String(modelData.state || "")
@@ -316,7 +343,8 @@ Item {
               delegate: Rectangle {
                 required property var modelData
                 readonly property int laps: Math.max(1, (Number(modelData.lapEnd || 1) - Number(modelData.lapStart || 1)) + 1)
-                readonly property color cColor: theme.colorFromHex(Atlas.tireColor(modelData.compound), Commons.Color.accent)
+                // The hard tire is white: keep it visible on light themes.
+                readonly property color cColor: (theme.lightBackground && String(modelData.compound || "").charAt(0).toUpperCase() === "H") ? theme.mutedText : theme.colorFromHex(Atlas.tireColor(modelData.compound), Commons.Color.accent)
                 Layout.fillWidth: true
                 Layout.preferredWidth: Math.max(1, laps)
                 implicitHeight: Style.space(16)
@@ -334,13 +362,14 @@ Item {
           }
         }
       }
+    }
 
-      PlainText {
-        visible: !root.hasStints
-        text: "Post-session tire stints load from OpenF1 after checkered flag"
-        color: theme.subtleText
-        font.family: Style.font.family; font.pixelSize: Style.font.caption
-      }
+    PlainText {
+      visible: text !== ""
+      Layout.fillWidth: true; wrapMode: Text.WordWrap
+      text: root.statusText
+      color: theme.subtleText
+      font.family: Style.font.family; font.pixelSize: Style.font.caption
     }
   }
 }

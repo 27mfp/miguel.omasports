@@ -12,7 +12,7 @@ function errorCode(persistenceError, errorMessage) {
   var message = String(errorMessage || "")
   if (!message) return "none"
   if (message.indexOf("Select at least") !== -1) return "no-selection"
-  if (message.indexOf("Some leagues") !== -1) return "provider-partial"
+  if (message.indexOf("Some ") !== -1) return "provider-partial"
   if (message.indexOf("Favorite team schedule") !== -1) return "team-unavailable"
   if (message.indexOf("F1 race calendar") !== -1) return "f1-calendar-unavailable"
   if (message.indexOf("F1 standings") !== -1) return "f1-standings-unavailable"

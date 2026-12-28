@@ -56,6 +56,50 @@ function nextPollDelay(monitoringAllowed, opened, slowRefreshMs, fastPolling, sp
   return slowRefreshMs
 }
 
+// How long the scheduler may sleep before a followed event needs it: 14 minutes
+// ahead (inside the 15 minute "starting soon" window) and again at the start.
+// Returns Infinity when nothing is coming up.
+function nextStartDelay(matches, nowMs) {
+  var lead = 14 * 60000
+  var best = Infinity
+  var list = matches || []
+  for (var i = 0; i < list.length; i++) {
+    if (!list[i] || list[i].status !== "upcoming") continue
+    var left = Date.parse(String(list[i].time || "")) - Number(nowMs)
+    if (isNaN(left) || left < -3 * 3600000) continue
+    best = Math.min(best, left > lead ? left - lead : Math.max(60000, left))
+  }
+  return best
+}
+
+// Failed rounds are retried after 1, 2, 4… minutes, never later than usual.
+function retryDelay(delayMs, failures) {
+  if (!(failures > 0)) return delayMs
+  return Math.min(Number(delayMs), 60000 * Math.pow(2, Math.min(failures, 10) - 1))
+}
+
+// What to tell the user about the sources a round could not refresh.
+function sourceProblem(failed, stale, failedLeagueCount) {
+  var list = failed || []
+  if (list.indexOf("matches") !== -1) {
+    if (stale) return "Scores could not be refreshed."
+    return failedLeagueCount > 0 ? "Some leagues could not be refreshed." : "Some scores could not be refreshed."
+  }
+  return list.indexOf("standings") !== -1 ? "Standings could not be refreshed." : ""
+}
+
+// Footer label: what the scores on screen are, and how old they are.
+function footerLabel(state) {
+  var s = state || {}
+  if (s.persistenceError) return s.persistenceError
+  if (s.loading && !(s.lastUpdatedMs > 0)) return "LOADING…"
+  var age = s.lastUpdatedMs > 0 ? " · " + relativeAge(s.nowMs, s.lastUpdatedMs) : ""
+  if (s.errorMessage) return s.errorMessage + age
+  if (!age) return "WAITING"
+  if (s.loadedFromCache) return "CACHED" + age
+  return (s.live ? "LIVE" : "SYNCED") + age
+}
+
 function ipcAllowed(lastIpcAt, nowMs, minGapMs) {
   return (Number(nowMs) - Number(lastIpcAt || 0)) >= Number(minGapMs || 250)
 }
