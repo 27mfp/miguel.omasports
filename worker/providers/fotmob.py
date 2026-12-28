@@ -38,6 +38,7 @@ POLL_FLOOR = 20.0
 # than this only returns the same copy; match pages carry the live score.
 PAGE_FLOOR = 60.0
 MAX_LIVE_PAGES = 4
+GOAL_LEAD = 240  # a match page with more goals than ESPN counts as this much newer: ESPN was seen 160 s late
 NOT_STARTED_GRACE = 600.0
 LINEUP_LEAD = 90 * 60.0  # lineups come out about an hour before kickoff
 STATUS_ORDER = {"upcoming": 0, "live": 1, "finished": 2, "cancelled": 2}
@@ -644,6 +645,10 @@ def _get_detail(resources: ResourceCache, path: str, force: bool = False) -> Res
     return _get_page(resources, path, _parse_detail_page, _detail_ttl, POLL_FLOOR, force)
 
 
+def _goals(live: dict[str, Any]) -> int:
+    return _to_int(live["homeScore"]) + _to_int(live["awayScore"])
+
+
 def _overlay_live_scores(
     resources: ResourceCache,
     executor: ThreadPoolExecutor,
@@ -700,18 +705,19 @@ def _overlay_live_scores(
             found[match["id"]].append((page.data["live"], page))
     scored_at: list[float] = []
     for match in due:
-        usable = [
-            c for c in found[match["id"]] if STATUS_ORDER[c[0]["status"]] >= max(1, STATUS_ORDER[match["status"]])
+        least = max(1, STATUS_ORDER[match["status"]])
+        usable = [c for c in found[match["id"]] if STATUS_ORDER[c[0]["status"]] >= least]
+        board_goals = max((_goals(live) for live, page in usable if page in boards), default=99)
+        ranked = [
+            (page.as_of + (GOAL_LEAD if page not in boards and _goals(live) > board_goals else 0), live, page)
+            for live, page in usable
         ]
-        own_page = sources[match["id"]]
         if match["status"] == "live":
-            usable.append((match, own_page))
-        if not usable:
+            own_page = sources[match["id"]]
+            ranked.append((own_page.as_of - 60, match, own_page))  # a whole league's page can lag its own date
+        if not ranked:
             continue
-        # The page of a whole league can lag its own date, so seconds are not enough to prefer it.
-        score, source = max(
-            usable, key=lambda c: (STATUS_ORDER[c[0]["status"]], c[1].as_of - (60 if c[1] is own_page else 0))
-        )
+        _, score, source = max(ranked, key=lambda c: (STATUS_ORDER[c[1]["status"]], c[0]))
         own = {k: v for k, v in match.items() if k != "asOf"}
         matches[match["id"]] = dated([{**own, **score}], source)[0]
         if score["status"] == "live":
@@ -846,6 +852,13 @@ def fetch_football_detail(
     # A page made this minute says the same; switching back and forth would only redraw it.
     if summary is None or summary.as_of < page.as_of - 60:
         return page
-    merged = Resource(_with_summary(page.data, summary.data), f"{page.digest}-{summary.digest}", "", summary.checked_at)
+    parts = dict(summary.data)
+    recent = summary.as_of < page.as_of + GOAL_LEAD
+    ahead = bool(recent and parts["events"] and len(page.data["events"]["goals"]) > len(parts["events"]["goals"]))
+    if ahead:
+        parts["events"] = {**parts["events"], "goals": page.data["events"]["goals"]}
+        parts["lineup"] = None if page.data["lineup"] else parts["lineup"]
+    rev = f"{page.digest}-{summary.digest}{'-ahead' if ahead else ''}"
+    merged = Resource(_with_summary(page.data, parts), rev, "", summary.checked_at)
     merged.as_of, merged.stale = summary.as_of, summary.stale or page.stale
     return merged

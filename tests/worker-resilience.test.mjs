@@ -414,7 +414,7 @@ assert clock("FT-Pens", state="post", name="STATUS_FINAL_PEN")["statusReason"] =
 assert clock("Abandoned", state="post", name="STATUS_ABANDONED")["status"] == "cancelled"
 
 league = {"id": 1, "home": {"id": 10, "name": "Marítimo"}, "away": {"id": 99, "name": "SC Braga"}, "status": {"utcTime": ko}, "pageUrl": "/matches/x/1#1"}
-feed = {"events": [event("Maritimo", "Braga", "20")], "down": False}; league_age = {}
+feed = {"events": [event("Maritimo", "Braga", "20")], "down": False}; league_age = {}; match_age = {"age": "300"}
 def route(url, headers):
     if "/leagues/" in url:
         status, _, raw = next_data({"details": {"id": 61, "name": "L"}, "fixtures": {"allMatches": [league]}})
@@ -423,7 +423,7 @@ def route(url, headers):
         if feed["down"]: raise OSError("espn down")
         return ok({"events": feed["events"]})
     status, _, raw = next_data({"header": {"teams": [{"id": 10}], "status": {"utcTime": ko, "started": True, "scoreStr": "1 - 0"}}, "content": {}})
-    return status, {"cache-control": "s-maxage=600", "age": "300"}, raw
+    return status, {"cache-control": "s-maxage=600", **match_age}, raw
 def pages(d): return sum("/match/" in u for u in d._pool.calls)
 def score(d, **kw):
     r = fetch(d, "football", leagueIds=["61"], **{"visible": True, **kw}); return r, r["matches"][0]
@@ -455,7 +455,14 @@ assert (m["scoreText"], pages(d)) == ("1\u20130", 1) and 295 < time.time() - r["
 league["status"]["scoreStr"] = "1 - 1"; league_age["age"] = "10"; age(4000)
 r, m = score(d, visible=False)
 assert (m["scoreText"], pages(d)) == ("1\u20131", 1) and 5 < time.time() - r["updatedAt"] < 20, m
-# Read seconds after ESPN's board, it does not.
+# ESPN can take minutes to add a goal a recent match page already has; an older page may show one since disallowed.
+feed["events"] = [event("Maritimo", "Braga", "00")]; league_age["age"] = "3000"
+for page_age, shown in (("100", "1\u20130"), ("300", "0\u20130")):
+    age(4000); match_age["age"] = page_age; d = daemon(route); d._dispatch({"op": "fetch-detail", "matchId": "1"})
+    r, m = score(d)
+    assert m["scoreText"] == shown and (time.time() - r["updatedAt"] > 95) == (shown[0] == "1"), (page_age, m)
+league_age["age"] = "10"
+# Read seconds after ESPN's board, the league page does not win.
 feed["events"] = [event("Maritimo", "Braga", "21")]; age(4000); d = daemon(route); score(d)
 d._resources.peek("https://www.fotmob.com/leagues/61/overview").as_of = time.time() + 15
 assert score(d)[1]["scoreText"] == "2\u20131"
@@ -510,6 +517,13 @@ age(700); feed.update(share=("55.5", "44.5"), plays=plays[:2]); page["xi"] = Fal
 b = detail(daemon(route))["bundle"]
 assert [g["player"] for g in b["events"]["goals"]] == ["Ana"] and b["events"]["goals"][0]["assist"] == "", b["events"]
 assert [p["shirt"] for p in b["lineup"]["away"]["players"]] == [str(n) for n in range(1, 12)], b["lineup"]
+# A goal only a recent page has stays; one ESPN dropped minutes later goes. ESPN's red card counts meanwhile.
+feed.update(score=(0, 0), plays=[plays[0], plays[5]])
+for page["age"], left in (("100", 1), ("300", 0)):
+    age(700); b = detail(daemon(route))["bundle"]; assert (len(b["events"]["goals"]), len(b["events"]["redCards"])) == (left, 1), b["events"]
+age(700); page["age"] = "100"; d = daemon(route); r = detail(d); age(200)
+assert detail(d, rev=r["rev"])["bundle"]["events"]["goals"] == [], "the panel is told even if neither source changed"
+page["age"] = "300"
 # Before kickoff ESPN's numbers are season averages, and only the elevens count.
 feed["state"] = "pre"; age(700)
 b = detail(daemon(route))["bundle"]
